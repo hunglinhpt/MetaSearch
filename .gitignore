@@ -60,3 +60,6 @@ coverage/
 
 # docs/36 S2: ad-hoc eval reports stay local; reviewed baselines live in api/evals/baselines/
 api/evals/reports/
+
+# docs/36 S23: Lite service PID file (scripts/windows/metasearch-lite.ps1)
+api/.lite-*.pid

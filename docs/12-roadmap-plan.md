@@ -256,6 +256,7 @@ Nhận việc theo docs/36 §14: thêm dòng `- [ ] <ID> — <người nhận> �
 - [x] Đợt 4 — v4.7.1 (2026-11-27, docs/36 §20): gate kết quả lạc đề · scrape chờ hạng đầu · grounding đếm đúng · `lang` vào prompt — marker được hỗ trợ 0,50 → 0,84, EN→VI 9 → 0
 - [x] S1b — v4.7.2 (2026-11-27, docs/36 §21): SearXNG native cho Lite trên Windows (`scripts/windows/searxng-local.ps1`) — VI strict@5 0,12 → 0,38
 - [x] Đợt 5 — v4.7.3 (2026-11-29, docs/36 §22): đo lại answer với SearXNG ("nguồn không đủ" 54 % → 26 %) · sửa tách câu citation · `answer_budget_s` theo provider · `eval_answer_quality.py` + baseline SearXNG
+- [x] v4.7.4 (2026-11-29, docs/36 §23): watchdog Lite trên Windows nhận lại server khi mất file PID
 - [ ] R1b chạy đủ 20 câu research live (harness sẵn, cần LLM có key)
 - [ ] W3 Dữ liệu tài chính đa nguồn thật: M-F1 (hiện 1 nguồn, 6/16 trường), M-F2 (peer theo ngành), M-F4
 - [ ] W4 Bảo trì & UI: M-F3, R3, U1, U2, K1, I1

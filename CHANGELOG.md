@@ -1,5 +1,11 @@
 # Changelog
 
+## [4.7.4] - 2026-11-29 — watchdog Lite trên Windows tự nhận lại server (docs/36 §23)
+
+### Fixed
+- **Watchdog mất quyền quản lý Lite sau khi file PID bị xoá**: `metasearch-lite.ps1` lưu PID trong `%TEMP%`; file bị dọn (Storage Sense / dọn tạm) nên mọi lần `check` 5 phút báo "not running" rồi "port 8000 is held by another process" — server vẫn chạy nhưng không tự khởi động lại được khi treo và không deploy được bản mới (deploy v4.7.3 lần đầu kẹt ở 4.7.2). Nay PID nằm ở `api\.lite-<port>.pid` (gitignore), và khi thiếu/lạc PID, script **nhận lại** server đang giữ cổng chỉ khi dòng lệnh là `uvicorn app.main:app --port <port>` **và** tiến trình (hoặc tiến trình cha) là đúng `api\.venv\Scripts\python.exe` của repo; tiến trình lạ giữ cổng vẫn không bao giờ bị dừng (đã thử với `http.server`).
+- `release.py` không còn xoá log vận hành của Lite (`api/.lite*.log`) ở bước dọn workspace.
+
 ## [4.7.3] - 2026-11-29 — đo lại câu trả lời với SearXNG, sửa tách câu citation (docs/36 §22)
 
 ### Fixed

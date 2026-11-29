@@ -104,6 +104,10 @@ def _is_protected_local_data(root: Path, p: Path) -> bool:
             return True
         if p.name.startswith(".env.") and not p.name.endswith(".example"):
             return True
+        # docs/36 S23: the local Lite service's logs (.lite.log, .lite.err.log,
+        # .lite.manager.log) are its only operations record - not build debris.
+        if p.name.startswith(".lite") and len(rel.parts) == 2:
+            return True
     return False
 
 

@@ -78,6 +78,10 @@ chết → adapter lỗi, các engine khác vẫn trả (graceful degradation).
 
 ### Chạy Lite như một dịch vụ trên Windows
 
+Từ v4.7.4 file PID nằm ở `api\.lite-<port>.pid` (trước ở `%TEMP%`, bị dọn tạm xoá). Thiếu file PID,
+script nhận lại server đang chạy nếu dòng lệnh là chính server này **và** chạy từ `api\.venv`;
+tiến trình khác giữ cổng thì không bao giờ bị dừng. Log vận hành: `api\.lite.manager.log`.
+
 Script trong `scripts/windows/`, chạy được trên PowerShell 5.1:
 
 ```powershell

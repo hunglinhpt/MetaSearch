@@ -30,7 +30,9 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path (Split-Path $PSScriptRoot)
 $ApiDir = Join-Path $Root "api"
 $Python = Join-Path $ApiDir ".venv\Scripts\python.exe"
-$PidFile = Join-Path $env:TEMP "metasearch-lite-$Port.pid"
+# docs/36 S23: the PID file lives next to the API, not in %TEMP% - Storage Sense deletes
+# old temp files, after which the watchdog could neither manage nor redeploy the server.
+$PidFile = Join-Path $ApiDir ".lite-$Port.pid"
 $LogFile = Join-Path $ApiDir ".lite.log"
 $ErrFile = Join-Path $ApiDir ".lite.err.log"
 
@@ -69,17 +71,46 @@ function Test-LiteCommandLine([int]$ProcId) {
     return ($cmd -like "*uvicorn*app.main:app*") -and ($cmd -match "--port\s+$Port(\s|$)")
 }
 
+function Test-OurInterpreter([int]$ProcId) {
+    # Ours = this repo's api\.venv python.exe, or the base interpreter that launcher started.
+    $cim = Get-CimInstance Win32_Process -Filter "ProcessId=$ProcId" -ErrorAction SilentlyContinue
+    if (-not $cim) { return $false }
+    if ($cim.ExecutablePath -and ($cim.ExecutablePath -ieq $Python)) { return $true }
+    $parent = Get-CimInstance Win32_Process -Filter "ProcessId=$($cim.ParentProcessId)" -ErrorAction SilentlyContinue
+    return [bool]($parent -and $parent.ExecutablePath -and ($parent.ExecutablePath -ieq $Python))
+}
+
+function Find-AdoptableLite {
+    # docs/36 S23: no (or a lost) PID file, but this port is served by OUR server - e.g.
+    # started by the logon task before the PID file was deleted. Adopt it only when the
+    # listener's command line is this server on this port AND it runs from this repo's venv.
+    $conn = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $conn) { return $null }
+    $listener = [int]$conn.OwningProcess
+    if (-not (Test-LiteCommandLine $listener) -or -not (Test-OurInterpreter $listener)) { return $null }
+    # Prefer the venv launcher (parent) so taskkill /T ends both processes.
+    $cim = Get-CimInstance Win32_Process -Filter "ProcessId=$listener" -ErrorAction SilentlyContinue
+    $target = $listener
+    if ($cim -and (Test-LiteCommandLine ([int]$cim.ParentProcessId))) { $target = [int]$cim.ParentProcessId }
+    $proc = Get-Process -Id $target -ErrorAction SilentlyContinue
+    if ($proc) {
+        Set-Content -Path $PidFile -Value $proc.Id
+        Write-Log "adopted running MetaSearch Lite (PID $($proc.Id)) on port $Port; PID file restored"
+    }
+    return $proc
+}
+
 function Get-LiteProcess {
-    if (-not (Test-Path $PidFile)) { return $null }
+    if (-not (Test-Path $PidFile)) { return Find-AdoptableLite }
     $procId = (Get-Content $PidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
-    if (-not $procId) { return $null }
+    if (-not $procId) { return Find-AdoptableLite }
     $proc = Get-Process -Id ([int]$procId) -ErrorAction SilentlyContinue
-    if (-not $proc) { return $null }
+    if (-not $proc) { return Find-AdoptableLite }
     if (Test-LiteCommandLine $proc.Id) { return $proc }
     # Stale PID file pointing at someone else's process: forget it, leave that process alone.
     Write-Log "PID file names PID $($proc.Id) ($($proc.ProcessName)), which is not MetaSearch Lite on port $Port; ignoring it"
     Remove-Item $PidFile -ErrorAction SilentlyContinue
-    return $null
+    return Find-AdoptableLite
 }
 
 function Test-PortBusy([int]$P) {

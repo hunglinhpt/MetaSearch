@@ -451,3 +451,14 @@ Kiểm lại 2 câu từng 504 trên code mới: 200 (11,4–11,5 s) — lần n
 Grounding trong bảng trên tính trước bản sửa Q5 (lượt đo chạy trên v4.7.2) — lượt sau sẽ cao hơn do câu có marker sau dấu chấm được tính đúng.
 
 Còn mở: R1b (research live 20 câu — cần LLM có key; pollinations 100 câu/ngày/IP không đủ 10–15 lời gọi × 20 câu).
+
+## 23. Vận hành Lite trên Windows (2026-11-29, v4.7.4)
+
+Deploy v4.7.3 kẹt ở 4.7.2: `restart` báo "not running" rồi "port 8000 is held by another
+process". Server do task `MetaSearchLite` khởi động lúc đăng nhập (28/11 08:08) nhưng file PID
+trong `%TEMP%` đã biến mất, nên mọi lượt watchdog từ đó cũng chỉ ghi "port held" — **Lite chạy
+mà không ai giám sát được**. Log của script cũng bị `release.py --clean` xoá (đuôi `.log`).
+
+Sửa: PID ở `api\.lite-<port>.pid`; nhận lại server khi thiếu PID với 2 điều kiện (dòng lệnh +
+đúng venv của repo); `release.py` bảo vệ `api/.lite*.log`. Kiểm: nhận lại 4.7.2 → dừng → chạy
+4.7.3; tiến trình lạ trên cổng khác không bị đụng.
