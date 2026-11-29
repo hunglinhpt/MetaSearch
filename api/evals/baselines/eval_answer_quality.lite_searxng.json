@@ -1,0 +1,522 @@
+{
+ "baseline_meta": {
+  "measured_on": "2026-11-29",
+  "version": "4.7.2 (grounding counted before the docs/36 §22 sentence-split fix)",
+  "profile": "Lite, separate instance, CACHE_ENABLED=false, SEARXNG_ENABLED=true (native, 127.0.0.1:8888), LLM_PROVIDER=pollinations keyless, 47 s gap",
+  "golden": "evals/golden_v2.json",
+  "tool": "scripts/eval_answer_quality.py",
+  "comparison_v471_no_searxng": {
+   "answered": "24/29",
+   "marker_support": 0.806,
+   "lack_info_rate": 0.542,
+   "avg_cited_sources": 2.79,
+   "avg_cited_domains": 1.42,
+   "wrong_language": 0
+  },
+  "note": "docs/36 §22. The 2 failures are 504 deadline_exceeded (LLM ReadTimeout at the 12 s route budget) -> pollinations answer_budget_s=20."
+ },
+ "summary": {
+  "n": 29,
+  "answered": 27,
+  "statuses": {
+   "200": 27,
+   "504": 2
+  },
+  "marker_support": 0.829,
+  "lack_info_rate": 0.259,
+  "wrong_language": 0,
+  "avg_cited_sources": 4.11,
+  "avg_cited_domains": 2.67,
+  "grounding": {
+   "ungrounded": 3,
+   "weak": 4,
+   "partial": 7,
+   "grounded": 13
+  }
+ },
+ "records": [
+  {
+   "query": "what is PostgreSQL logical replication and how does it differ from physical replication",
+   "lang": "en",
+   "status": 200,
+   "s": 12.2,
+   "grounding": "ungrounded",
+   "markers_used": [
+    1,
+    2,
+    4
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 1379,
+   "error": null
+  },
+  {
+   "query": "FastAPI dependency injection override for testing",
+   "lang": "en",
+   "status": 200,
+   "s": 11.9,
+   "grounding": "weak",
+   "markers_used": [
+    1,
+    4,
+    6,
+    9
+   ],
+   "unsupported_markers": [
+    9
+   ],
+   "answer_chars": 1022,
+   "error": null
+  },
+  {
+   "query": "React useEffect cleanup function when to run",
+   "lang": "en",
+   "status": 200,
+   "s": 10.2,
+   "grounding": "partial",
+   "markers_used": [
+    1,
+    2,
+    3
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 983,
+   "error": null
+  },
+  {
+   "query": "how does the transformer attention mechanism work",
+   "lang": "en",
+   "status": 504,
+   "s": 12.5,
+   "grounding": null,
+   "markers_used": [],
+   "unsupported_markers": [],
+   "answer_chars": 0,
+   "error": "deadline_exceeded"
+  },
+  {
+   "query": "BERT vs RoBERTa pretraining differences",
+   "lang": "en",
+   "status": 504,
+   "s": 12.3,
+   "grounding": null,
+   "markers_used": [],
+   "unsupported_markers": [],
+   "answer_chars": 0,
+   "error": "deadline_exceeded"
+  },
+  {
+   "query": "climate change latest IPCC report findings 2026",
+   "lang": "en",
+   "status": 200,
+   "s": 12.8,
+   "grounding": "grounded",
+   "markers_used": [
+    1,
+    3,
+    4
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 1241,
+   "error": null
+  },
+  {
+   "query": "SEC 10-K filing requirements for foreign private issuers",
+   "lang": "en",
+   "status": 200,
+   "s": 12.2,
+   "grounding": "grounded",
+   "markers_used": [
+    1,
+    2,
+    7
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 1696,
+   "error": null
+  },
+  {
+   "query": "what is reciprocal rank fusion in multi-query retrieval",
+   "lang": "en",
+   "status": 200,
+   "s": 10.7,
+   "grounding": "ungrounded",
+   "markers_used": [
+    1,
+    4,
+    9,
+    10
+   ],
+   "unsupported_markers": [
+    1,
+    9,
+    10
+   ],
+   "answer_chars": 1029,
+   "error": null
+  },
+  {
+   "query": "late chunking jina embeddings long documents",
+   "lang": "en",
+   "status": 200,
+   "s": 9.8,
+   "grounding": "grounded",
+   "markers_used": [
+    3,
+    4,
+    5,
+    6
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 1295,
+   "error": null
+  },
+  {
+   "query": "ColBERTv2 late interaction retrieval PLAID",
+   "lang": "en",
+   "status": 200,
+   "s": 14.2,
+   "grounding": "partial",
+   "markers_used": [
+    1,
+    2,
+    3
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 1403,
+   "error": null
+  },
+  {
+   "query": "Self-RAG adaptive retrieval augmented generation when to retrieve",
+   "lang": "en",
+   "status": 200,
+   "s": 11.5,
+   "grounding": "grounded",
+   "markers_used": [
+    4,
+    7,
+    8,
+    10
+   ],
+   "unsupported_markers": [
+    7,
+    10
+   ],
+   "answer_chars": 1193,
+   "error": null
+  },
+  {
+   "query": "BGE-M3 multi-vector hybrid retrieval embedding model",
+   "lang": "en",
+   "status": 200,
+   "s": 11.4,
+   "grounding": "partial",
+   "markers_used": [
+    1,
+    2,
+    3
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 1386,
+   "error": null
+  },
+  {
+   "query": "Vietnam stock market VN-Index outlook 2026",
+   "lang": "en",
+   "status": 200,
+   "s": 14.2,
+   "grounding": "weak",
+   "markers_used": [
+    1,
+    3,
+    4,
+    6,
+    7,
+    8,
+    9
+   ],
+   "unsupported_markers": [
+    1,
+    6,
+    7,
+    8,
+    9
+   ],
+   "answer_chars": 2187,
+   "error": null
+  },
+  {
+   "query": "Fed interest rate decision latest FOMC statement",
+   "lang": "en",
+   "status": 200,
+   "s": 11.2,
+   "grounding": "partial",
+   "markers_used": [
+    1,
+    2,
+    8,
+    9
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 636,
+   "error": null
+  },
+  {
+   "query": "Hacker News discussion about vector databases 2026",
+   "lang": "en",
+   "status": 200,
+   "s": 10.7,
+   "grounding": "grounded",
+   "markers_used": [
+    1,
+    3,
+    4,
+    6
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 2081,
+   "error": null
+  },
+  {
+   "query": "Bluesky AT Protocol how does federation work",
+   "lang": "en",
+   "status": 200,
+   "s": 14.4,
+   "grounding": "weak",
+   "markers_used": [
+    2,
+    3,
+    4,
+    6,
+    7,
+    9,
+    12,
+    13
+   ],
+   "unsupported_markers": [
+    2,
+    3,
+    6,
+    9,
+    12,
+    13
+   ],
+   "answer_chars": 4114,
+   "error": null
+  },
+  {
+   "query": "OpenAlex API filter works by language",
+   "lang": "en",
+   "status": 200,
+   "s": 8.4,
+   "grounding": "grounded",
+   "markers_used": [
+    1,
+    2
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 553,
+   "error": null
+  },
+  {
+   "query": "GDELT project global news database query API",
+   "lang": "en",
+   "status": 200,
+   "s": 8.4,
+   "grounding": "grounded",
+   "markers_used": [
+    1,
+    2,
+    4
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 880,
+   "error": null
+  },
+  {
+   "query": "cách tính thuế thu nhập cá nhân từ tiền lương 2026",
+   "lang": "vi",
+   "status": 200,
+   "s": 11.5,
+   "grounding": "weak",
+   "markers_used": [
+    1,
+    4
+   ],
+   "unsupported_markers": [
+    4
+   ],
+   "answer_chars": 1311,
+   "error": null
+  },
+  {
+   "query": "giá cổ phiếu VIC Vingroup biến động mới nhất",
+   "lang": "vi",
+   "status": 200,
+   "s": 10.3,
+   "grounding": "partial",
+   "markers_used": [
+    3,
+    5,
+    8
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 620,
+   "error": null
+  },
+  {
+   "query": "VN-Index có bao nhiêu mã chứng khoán niêm yết HOSE",
+   "lang": "vi",
+   "status": 200,
+   "s": 7.1,
+   "grounding": "ungrounded",
+   "markers_used": [
+    1,
+    2,
+    3,
+    4,
+    5
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 157,
+   "error": null
+  },
+  {
+   "query": "khái niệm replication trong PostgreSQL khác gì streaming replication",
+   "lang": "vi",
+   "status": 200,
+   "s": 10.5,
+   "grounding": "grounded",
+   "markers_used": [
+    1,
+    2,
+    3,
+    6
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 1388,
+   "error": null
+  },
+  {
+   "query": "so sánh học máy machine learning và deep learning khác nhau như thế nào",
+   "lang": "vi",
+   "status": 200,
+   "s": 14.1,
+   "grounding": "grounded",
+   "markers_used": [
+    3,
+    5,
+    7,
+    9,
+    12
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 1919,
+   "error": null
+  },
+  {
+   "query": "Mastra framework là gì",
+   "lang": "vi",
+   "status": 200,
+   "s": 12.1,
+   "grounding": "grounded",
+   "markers_used": [
+    2,
+    3,
+    4,
+    6,
+    8
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 1068,
+   "error": null
+  },
+  {
+   "query": "tin tức công nghệ AI mới nhất Việt Nam hôm nay",
+   "lang": "vi",
+   "status": 200,
+   "s": 7.0,
+   "grounding": "partial",
+   "markers_used": [
+    1,
+    2,
+    4,
+    5
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 1382,
+   "error": null
+  },
+  {
+   "query": "thuật toán Dijkstra tìm đường đi ngắn nhất giải thích",
+   "lang": "vi",
+   "status": 200,
+   "s": 14.9,
+   "grounding": "partial",
+   "markers_used": [
+    1,
+    2,
+    5,
+    6,
+    8,
+    10,
+    12
+   ],
+   "unsupported_markers": [
+    10
+   ],
+   "answer_chars": 1307,
+   "error": null
+  },
+  {
+   "query": "Quỹ ETF là gì và khác gì quỹ mở",
+   "lang": "vi",
+   "status": 200,
+   "s": 12.4,
+   "grounding": "grounded",
+   "markers_used": [
+    1,
+    7,
+    8,
+    9,
+    10,
+    13
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 1417,
+   "error": null
+  },
+  {
+   "query": "chứng khoán phái sinh là gì hợp đồng tương lai",
+   "lang": "vi",
+   "status": 200,
+   "s": 10.8,
+   "grounding": "grounded",
+   "markers_used": [
+    2,
+    3,
+    5,
+    6,
+    8,
+    9
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 733,
+   "error": null
+  },
+  {
+   "query": "bão số mới nhất Biển Đông dự báo thời tiết hôm nay",
+   "lang": "vi",
+   "status": 200,
+   "s": 8.1,
+   "grounding": "grounded",
+   "markers_used": [
+    3,
+    5
+   ],
+   "unsupported_markers": [],
+   "answer_chars": 803,
+   "error": null
+  }
+ ]
+}

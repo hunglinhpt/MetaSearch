@@ -15,6 +15,8 @@ from app.extraction.chunker import Chunk
 _CITATION_RE = re.compile(r"\[(\d{1,3})\]")
 # Sentence splitter that keeps "[n]" markers attached to their sentence.
 _SENTENCE_RE = re.compile(r"(?<=[.!?])\s+(?=[^\s])")
+# A run of citation markers at the start of a split part: "[2]", "[1][3]", "[1] [3]".
+_LEADING_MARKERS_RE = re.compile(r"^((?:\[\d{1,3}\]\s*)+)")
 _NUM_TOKEN_RE = re.compile(
     r"(?<![A-Za-z0-9_])(?:\$|US\$|€|£)?\d+(?:[.,]\d+)*(?:\s*(?:%|x|bps|tỷ|triệu|nghìn|ngàn|b|m|k))?(?![A-Za-z0-9_])",
     re.IGNORECASE,
@@ -159,6 +161,19 @@ def grounding_summary(text: str, claims: ClaimCheck) -> dict[str, object]:
     }
 
 
+def _attach_leading_markers(sentences: list[str], part: str) -> None:
+    """docs/36 §22: "Claim one. [2] Claim two [3]." — a marker group right after the
+    full stop belongs to the sentence BEFORE it. Splitting at the stop used to leave
+    "[2]" as its own unit (so the claim went unchecked and grounding saw no citation)
+    or glue it to the next sentence (checked against the wrong source)."""
+    m = _LEADING_MARKERS_RE.match(part)
+    if m and sentences and not sentences[-1].startswith(("#", "|")):
+        sentences[-1] = f"{sentences[-1]} {m.group(1).strip()}"
+        part = part[m.end() :].strip()
+    if part:
+        sentences.append(part)
+
+
 def split_sentences(text: str) -> list[str]:
     """Split into sentences; markdown list/table lines stay their own unit."""
     sentences: list[str] = []
@@ -169,9 +184,11 @@ def split_sentences(text: str) -> list[str]:
         if line.startswith(("#", "|", "-", "*")) or (
             len(line) < 200 and not _SENTENCE_RE.search(line)
         ):
-            sentences.append(line)
+            _attach_leading_markers(sentences, line)
             continue
-        sentences.extend(p for p in _SENTENCE_RE.split(line) if p.strip())
+        for part in _SENTENCE_RE.split(line):
+            if part.strip():
+                _attach_leading_markers(sentences, part.strip())
     return sentences
 
 

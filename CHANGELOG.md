@@ -1,5 +1,19 @@
 # Changelog
 
+## [4.7.3] - 2026-11-29 — đo lại câu trả lời với SearXNG, sửa tách câu citation (docs/36 §22)
+
+### Fixed
+- **Marker citation đặt sau dấu chấm bị tách khỏi câu** (`citations.split_sentences`): câu trả lời thật "… (NSP). [2]" bị chấm `ungrounded` dù trích dẫn đủ — bộ tách cắt "[2]" thành một "câu" riêng, nên (1) câu chứa nội dung không có marker, **không được claim-check**, còn "[2]" đứng một mình luôn được coi là "được hỗ trợ"; (2) ở "… study. [1] Câu kế [3]." marker [1] bị gán cho câu kế → câu kế bị kiểm đối chiếu với nguồn sai. Nay nhóm marker ngay sau dấu chấm (kể cả ở dòng riêng) thuộc về câu đứng trước. Ảnh hưởng mọi nơi dùng bộ tách: `check_claims`/`unsupported_markers`, `grounding`, numeric fidelity, metric eval, `/v1/verify`. Bộ vàng verify 60 tuyên bố: false_support 0,00, precision 1,00 (v4.7.2 chạy cùng lúc: 0,033 / 0,917; true_recall 0,367 cả hai — dao động nguồn live).
+- **504 khi provider không stream**: `/v1/answer` có ngân sách 12 s "tới token đầu", nhưng pollinations Classic trả cả câu một lần — trung vị 11,4 s, 2/29 lượt 504 giữa lúc sinh. Preset khai `answer_budget_s` (pollinations = 20 s); `create_budget_for_route("answer", min_total_s=…)` chỉ nới tổng, trần stage search 3,5 s / scrape 5 s giữ nguyên nên phần dôi ra là của LLM; `timeout_ms` của request vẫn ưu tiên; override `llm` trong request dùng mặc định.
+
+### Added
+- `scripts/eval_answer_quality.py`: đo câu trả lời trên instance tách riêng (giãn cách theo quota keyless), chỉ số định nghĩa ổn định giữa các phiên bản — `marker_support`, `lack_info_rate`, `wrong_language`, số nguồn/tên miền được trích; `--summarize-only` đọc lại JSONL.
+- Baseline cấu hình Lite có SearXNG: `evals/baselines/eval_answer_quality.lite_searxng.json`, `eval_v2_golden_v2.lite_searxng.json`, `eval_v2_golden_v3_vi.lite_searxng.json` (nightly CI vẫn dùng `*.lite.json` vì CI không có SearXNG).
+
+### Đo (29 câu golden_v2, instance tách riêng, tắt cache, LLM keyless)
+- So với v4.7.1 (không SearXNG): câu trả lời "nguồn không đủ" **54 % → 26 %**, nguồn được trích/câu **2,79 → 4,11**, tên miền/câu 1,42 → 2,67, grounding "grounded" 7 → 13, marker được hỗ trợ 0,806 → 0,829, sai ngôn ngữ 0.
+- Retrieval có SearXNG (trung vị 2 lượt): golden_v2 strict@5 0,517, VI 0,32 (không SearXNG: 0,12).
+
 ## [4.7.2] - 2026-11-27 — SearXNG native cho Lite trên Windows (docs/36 §21)
 
 ### Added
@@ -82,7 +96,7 @@ Chẩn đoán từ 29 câu trả lời thật (golden_v2, provider keyless): 18/
 - **M2 — phân loại có `category_reason` + `category_confidence`, scope `global`** (`retrieval/news_category/rules.py`, `events.decide_news_category`): `regulatory` cần từ chế tài **và** chủ thể (mã hoặc cơ quan/sàn); "cảnh báo" cần ngữ cảnh sàn; niêm yết nước ngoài → `general_finance`/`global`; giao dịch công ty con → `corporate_action`; văn bản pháp quy → `macro_policy`; `market_flow` theo từ dòng tiền chứ không theo mọi chữ "thị trường"; "phát hành" chỉ tính với cổ phiếu/trái phiếu + chủ thể. Bộ vàng 97 tin: macro-F1 0.989, precision `regulatory` 1.00.
 - **M3 — bổ sung ngày xuất bản cho tin từ trang HTML danh sách** (`retrieval/news_dates.py`, `events._enrich_missing_dates`): meta `article:published_time` → JSON-LD `datePublished` → ngày trong URL; ≤ 12 lần tải/lượt, 4 song song, theo ngân sách, SSRF + pinning + breaker riêng, ghi nhớ LRU; không suy từ thời điểm cào; `published_at_source`. Live: tin không ngày 3/60 → 1/60.
 - **Hợp đồng (chỉ thêm)**: `ScrapeRequest.allow_insecure_escalation`, `ScrapeItem.tls_verified`, `MarketNewsWireItemOut.{symbol_evidence, indices, category_reason, category_confidence, published_at_source}`, enum `scope` + `global`, `ErrorCode.TLS_VERIFY_FAILED` (502). Cache news-wire `v2` → `v3`. OpenAPI snapshot regen.
-- **Audit tự kiểm**: bắt lỗi patch ghi `` thành ký tự backspace trong regex phát hành (mất nhánh "cp"), actor "quỹ" khớp "chứng chỉ quỹ", 2 alias va chạm (Petrolimex, Sơn Hà) bị bỏ trước khi phát hành. Test mới: `test_v46_tls_policy.py`, `test_v46_wire_precision.py` + 2 bộ vàng JSONL (cột `origin`).
+- **Audit tự kiểm**: bắt lỗi patch ghi `\b` thành ký tự backspace trong regex phát hành (mất nhánh "cp"), actor "quỹ" khớp "chứng chỉ quỹ", 2 alias va chạm (Petrolimex, Sơn Hà) bị bỏ trước khi phát hành. Test mới: `test_v46_tls_policy.py`, `test_v46_wire_precision.py` + 2 bộ vàng JSONL (cột `origin`).
 
 ## [4.5.0] - 2026-11-24
 

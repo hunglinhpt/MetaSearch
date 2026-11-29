@@ -72,6 +72,7 @@ def create_budget_for_route(
     *,
     timeout_ms: int | None = None,
     settings: Any = None,
+    min_total_s: float | None = None,
 ) -> RequestBudget:
     """Factory creating RequestBudget with standard route defaults or explicit timeout_ms."""
     # Standard route defaults per readiness WP-07
@@ -94,7 +95,9 @@ def create_budget_for_route(
         search_cap = 3.5
         scrape_cap = 6.0
     elif route == "answer":
-        total_s = 12.0
+        # docs/36 §22: a slow non-streaming provider may declare a longer total; the
+        # stage caps stay, so the extra time is the LLM's alone.
+        total_s = max(12.0, float(min_total_s or 0.0))
         search_cap = 3.5
         scrape_cap = 5.0
     elif route == "scrape":

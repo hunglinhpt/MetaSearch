@@ -424,3 +424,30 @@ Máy chạy Lite không có Docker/WSL; Brave cần key. SearXNG là Python thu�
 Bẫy nâng cấp: `SEARXNG_ENABLED=true` không bật engine trên DB Lite có sẵn (DB là nguồn chuẩn cấu hình engine) — cần `PATCH /v1/engines/searxng`. Đã ghi vào docs/08.
 
 Còn mở: kết quả cache cũ (TTL) vẫn có thể chứa rác từ trước khi bật; SearXNG upstream đổi parser → nâng `-Ref` có kiểm (probe ≥ 4 truy vấn như quy tắc engine mới).
+
+## 22. Đợt 5 (2026-11-29, v4.7.3) — đo lại câu trả lời với SearXNG
+
+Câu hỏi mở ở §20.5: 10/20 câu trả lời nói "nguồn không đủ" vì Lite thiếu web tổng hợp. Sau §21
+(SearXNG) đo lại bằng công cụ mới `scripts/eval_answer_quality.py` (1 lượt/ngày theo quota keyless).
+
+| Chỉ số (29 câu) | v4.7.1, không SearXNG | v4.7.2 + SearXNG |
+|---|---|---|
+| Trả lời được | 24/29 | 27/29 |
+| "Nguồn không đủ" | 54 % | **26 %** |
+| Nguồn được trích / câu | 2,79 | **4,11** |
+| Tên miền khác nhau / câu | 1,42 | 2,67 |
+| Grounding "grounded" | 7 | 13 |
+| Marker được hỗ trợ | 0,806 | 0,829 |
+
+Phát hiện khi đọc nguyên văn câu trả lời:
+
+| # | Lỗi | Sửa |
+|---|---|---|
+| Q5 | "… (NSP). [2]" → bộ tách câu cắt "[2]" riêng: câu nội dung không được claim-check, `grounding` = ungrounded; "… [1] Câu kế" gán [1] cho câu kế (kiểm sai nguồn) | nhóm marker ngay sau dấu chấm/ở dòng riêng thuộc câu trước (`_attach_leading_markers`); bộ vàng verify false_support 0,00 |
+| Q6 | 2/29 504: pollinations không stream, cả câu là "token đầu", trung vị 11,4 s vs ngân sách 12 s | preset `answer_budget_s` (pollinations 20 s), chỉ nới tổng, trần stage giữ nguyên |
+
+Kiểm lại 2 câu từng 504 trên code mới: 200 (11,4–11,5 s) — lần này nhanh hơn trần cũ nên **chưa chứng minh** tác dụng của ngân sách mới; căn cứ là phân bố cả lượt (trung vị 11,4 s). Đo lại cả 29 câu ở lượt đo answer kế tiếp (ngày khác).
+
+Grounding trong bảng trên tính trước bản sửa Q5 (lượt đo chạy trên v4.7.2) — lượt sau sẽ cao hơn do câu có marker sau dấu chấm được tính đúng.
+
+Còn mở: R1b (research live 20 câu — cần LLM có key; pollinations 100 câu/ngày/IP không đủ 10–15 lời gọi × 20 câu).

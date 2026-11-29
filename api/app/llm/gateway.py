@@ -198,6 +198,12 @@ def provider_prompt_limit(provider: str) -> int | None:
     return min(caps) if caps else None
 
 
+def provider_answer_budget(provider: str) -> float | None:
+    """docs/36 §22: /v1/answer budget a slow, non-streaming provider declares."""
+    value = getattr(_preset(provider), "answer_budget_s", None)
+    return float(value) if value else None
+
+
 def provider_max_inflight(provider: str) -> int | None:
     n = getattr(_preset(provider), "max_inflight", None)
     return int(n) if n else None
@@ -318,6 +324,10 @@ class LLMGateway:
     def prompt_char_limit(self) -> int | None:
         """docs/36 A0: prompt cap of the primary provider, if one is known."""
         return provider_prompt_limit(self.resolve_target().provider)
+
+    def answer_budget_s(self) -> float | None:
+        """docs/36 §22: route budget the primary provider needs (None = default)."""
+        return provider_answer_budget(self.resolve_target().provider)
 
     def is_scarce(self) -> bool:
         """docs/36 A0b: the primary provider serves one request at a time.

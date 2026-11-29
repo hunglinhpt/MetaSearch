@@ -107,6 +107,16 @@ async def _load_thread_context(thread_id: str) -> dict[str, str] | None:
         return None
 
 
+def _provider_answer_budget(gateway: Any) -> float | None:
+    """docs/36 §22: budget the configured provider declares; never breaks a request."""
+    probe = getattr(gateway, "answer_budget_s", None)
+    try:
+        value = probe() if callable(probe) else None
+    except Exception:
+        return None
+    return float(value) if isinstance(value, int | float) and value > 0 else None
+
+
 def _extra_run_kwargs(request: AnswerRequest) -> dict[str, Any]:
     kwargs: dict[str, Any] = {"model": request.model}
     if request.llm is not None:
@@ -145,7 +155,11 @@ async def answer(request: AnswerRequest):
             status_code=500,
         )
 
-    budget = create_budget_for_route("answer", timeout_ms=request.timeout_ms)
+    budget = create_budget_for_route(
+        "answer",
+        timeout_ms=request.timeout_ms,
+        min_total_s=None if has_override else _provider_answer_budget(gateway),
+    )
     max_s = settings.answer_stream_max_s
     # docs/30 BP-1 (audit R2): the threaded-context DB read runs INSIDE the
     # admitted region (the answer tier bounds it like every other answer-path

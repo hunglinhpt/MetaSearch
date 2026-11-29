@@ -130,6 +130,10 @@ class LLMProviderPreset:
     # docs/36 A0b: concurrent requests the provider accepts from one client IP;
     # None = unbounded. Extra calls queue instead of being rejected with 429.
     max_inflight: int | None = None
+    # docs/36 §22: total /v1/answer budget (seconds) this provider needs when it does not
+    # stream (the whole reply is the "first token"); None = the route default (12 s).
+    # A request's own timeout_ms always wins.
+    answer_budget_s: float | None = None
 
 
 LLM_PROVIDER_PRESETS: dict[str, LLMProviderPreset] = {
@@ -188,6 +192,9 @@ LLM_PROVIDER_PRESETS: dict[str, LLMProviderPreset] = {
         # "100 replies a day per IP" -> overloaded 503 + Retry-After until 00:00 UTC.
         max_prompt_chars=16_000,
         max_inflight=1,
+        # Measured 2026-11-29 (29 golden queries, SearXNG on): median answer 11.4 s
+        # against the 12 s route budget; 2/29 hit it (504) mid-generation.
+        answer_budget_s=20.0,
     ),
     "gemini": LLMProviderPreset(
         id="gemini",
