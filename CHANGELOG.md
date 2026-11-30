@@ -1,5 +1,10 @@
 # Changelog
 
+## [4.7.6] - 2026-11-30 — test single-flight streaming không còn phụ thuộc tốc độ runner
+
+### Fixed
+- CI tag v4.7.5 đỏ ở Full Pipeline Gate (ubuntu): `test_follower_streams_tokens_before_the_answer_ends` so token đầu của follower với mốc tuyệt đối 0,5 s tính từ trước khi dựng pipeline (đo 0,54 s trên runner chậm). Nay so tương đối đúng ý định: token đầu của follower phải sớm hơn token cuối của leader > 0,3 s (stream live ≈ 0,5 s; chỉ nhận khi xong ≈ 0). Rà 12 lượt CI đỏ gần nhất: chỉ 2 test chập chờn (test này và test độ trễ event loop ở 4.7.5) — các test thời gian khác chưa từng đỏ, giữ nguyên. Không đổi code runtime.
+
 ## [4.7.5] - 2026-11-30 — CI xanh lại: test độ trễ event loop không còn chập chờn
 
 ### Fixed

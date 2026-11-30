@@ -875,19 +875,24 @@ async def test_follower_streams_tokens_before_the_answer_ends():
     gw = _LongGateway(tail=0.6)
     _install_stack([_TestAdapter("fake", [_raw(good_url)])], {good_url: _page(good_url)}, gw)
     pipe = deps.get_answer_pipeline()
-    started = asyncio.get_running_loop().time()
     first_token_at: dict[str, float] = {}
+    last_token_at: dict[str, float] = {}
 
     async def consume(tag: str) -> None:
         async for name, _ in pipe.run(SP(query="postgres live")):
-            if name == "token" and tag not in first_token_at:
-                first_token_at[tag] = asyncio.get_running_loop().time() - started
+            if name == "token":
+                now = asyncio.get_running_loop().time()
+                first_token_at.setdefault(tag, now)
+                last_token_at[tag] = now
 
     leader = asyncio.create_task(consume("leader"))
     await asyncio.sleep(0.05)
     await asyncio.gather(leader, consume("follower"))
     assert gw.calls == 1
-    assert first_token_at["follower"] < 0.5  # before the 0.6s tail finished
+    # Relative, not absolute: an absolute "< 0.5 s from start" also counted pipeline set-up
+    # and failed on a slow CI runner (0.54 s). Live streaming puts the follower's first token
+    # ~0.5 s before the 0.6 s tail ends; buffering until the end would make the gap ~0.
+    assert last_token_at["leader"] - first_token_at["follower"] > 0.3
 
 
 async def test_reader_that_stops_early_leaves_no_stale_answer():
