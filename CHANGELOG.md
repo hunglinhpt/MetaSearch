@@ -1,5 +1,10 @@
 # Changelog
 
+## [4.7.5] - 2026-11-30 — CI xanh lại: test độ trễ event loop không còn chập chờn
+
+### Fixed
+- **CI đa nền tảng đỏ trên `main` của v4.7.3/v4.7.4** dù cùng code xanh trên tag: `test_loop_responsive_during_5mb_extract` đo event loop bị chặn 207–251 ms trên runner GitHub Windows/macOS (ngưỡng 200 ms) trong khi việc trích xuất 5 MB vẫn chạy đúng ở worker thread — parser C giữ GIL theo từng đoạn. Ngưỡng nâng lên 500 ms: vẫn bắt được hồi quy thật (chạy trên loop = 1706 ms); chốt tất định vẫn là `test_extract_runs_off_loop` (kiểm thread). Không đổi code runtime.
+
 ## [4.7.4] - 2026-11-29 — watchdog Lite trên Windows tự nhận lại server (docs/36 §23)
 
 ### Fixed
