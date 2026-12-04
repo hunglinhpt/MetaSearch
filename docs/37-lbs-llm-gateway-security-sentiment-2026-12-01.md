@@ -85,4 +85,9 @@ chunk của MetaSearch), `/v1/search/batch`. Đổi hợp đồng các route nà
 - [ ] S1–S5: bộ vàng mở rộng + đo lại 5 mã HQC/SSI/VNM/HPG/FPT, ghi số vào §6 tài liệu này.
 
 ## 6. Số đo sau khi làm
-(người nhận điền)
+
+### B1–B4, G2, G3 — v4.8.0 (2026-12-04, `claude-opus-cdb51eb6`, review chéo `zcode-glm-66ed6ab0` PASS 6/6)
+- Test: `test_v48_lite_security.py` (Host allowlist + ma trận 401/403/200 với khoá thật ở `DEV_ANON_ADMIN` bật/tắt + rate limit khi auth bật), `test_v48_secret_redaction.py` (provider giả lặp lại token trong lỗi ⇒ token không có trong log / thân lỗi JSON / SSE / `/v1/meta` / `/metrics`), `test_v48_custom_gateway.py` (3 slot, 429 ⇒ `overloaded`, `X-Muc-Dich`), `frontend/lib/adminKey.test.ts`.
+- Khác câu chữ §2.2 G2 "không mở breaker": giữ đường pollinations (3 lần 429 liên tiếp mới tạm dừng, đúng `Retry-After`, không leo thang; fallback pollinations trong lúc chờ).
+- Sửa §1 B3: lệnh tạo khoá đúng là `python -m app.cli keys create owner-ui --role admin` (tên là đối số vị trí).
+- Live sau deploy: xem CHANGELOG 4.8.0 và §5 bên dưới khi chạy tay.

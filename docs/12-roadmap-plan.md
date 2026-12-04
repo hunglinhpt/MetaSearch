@@ -257,6 +257,7 @@ Nhận việc theo docs/36 §14: thêm dòng `- [ ] <ID> — <người nhận> �
 - [x] S1b — v4.7.2 (2026-11-27, docs/36 §21): SearXNG native cho Lite trên Windows (`scripts/windows/searxng-local.ps1`) — VI strict@5 0,12 → 0,38
 - [x] Đợt 5 — v4.7.3 (2026-11-29, docs/36 §22): đo lại answer với SearXNG ("nguồn không đủ" 54 % → 26 %) · sửa tách câu citation · `answer_budget_s` theo provider · `eval_answer_quality.py` + baseline SearXNG
 - [x] v4.7.4 (2026-11-29, docs/36 §23): watchdog Lite trên Windows nhận lại server khi mất file PID
+- [x] v4.8.0 (2026-12-04, docs/37 §1–§2): B1–B4 bảo mật Lite + G2/G3 cổng LLM custom + board nhiều agent; còn G1/G4 (chờ LBS-GW), S1–S5 (đang làm)
 - [ ] R1b chạy đủ 20 câu research live (harness sẵn, cần LLM có key)
 - [ ] W3 Dữ liệu tài chính đa nguồn thật: M-F1 (hiện 1 nguồn, 6/16 trường), M-F2 (peer theo ngành), M-F4
 - [ ] W4 Bảo trì & UI: M-F3, R3, U1, U2, K1, I1

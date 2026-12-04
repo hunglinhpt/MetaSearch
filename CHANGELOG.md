@@ -1,5 +1,24 @@
 # Changelog
 
+## [4.8.0] - 2026-12-04 — bảo mật Lite trước khi nhận token LLM + cổng LLM của LBS + làm việc nhiều agent (docs/37)
+
+### Security — **thay đổi hành vi** (docs/37 §1, bắt buộc trước khi Lite nhận bất kỳ token LLM nào)
+- **B1 — chặn DNS rebinding**: `HostAllowlistMiddleware` (pure ASGI, ngoài cùng): khi API nghe loopback, header `Host` phải là `127.0.0.1` / `localhost` / `[::1]` (khớp theo tên host — cổng lệch `API_PORT` không làm sập dịch vụ) hoặc một mục `ALLOWED_HOSTS` (mục `host:port` khớp chính xác); sai ⇒ 403 `forbidden_host` trước mọi route (UI, `/v1`, SSE, `/metrics`, `/healthz`). `X-Forwarded-Host` không bao giờ được đọc. Bind ngoài loopback (Docker sau proxy) không kiểm trừ khi đặt `ALLOWED_HOSTS`.
+- **B2 — anonymous không còn là admin cho cấu hình LLM**: mọi route cấu hình `/v1/llm/*` (config, reset, council endpoints, Dream-RSI, validate), `/llm/test` và `/llm/council` với target tuỳ chỉnh, `POST /v1/briefings/{id}` dùng `require_admin_key` — luôn cần khoá admin thật, kể cả `AUTH_ENABLED=false` / `DEV_ANON_ADMIN=true` (`LLM_BYO_ENABLED` không còn mở cho anonymous); khi `AUTH_ENABLED=true` vẫn qua đủ xác thực + rate limit. Khi auth tắt, khoá hợp lệ gửi kèm chỉ quyết định **vai trò** (không áp hạn mức — client tích hợp luôn gửi khoá giữ nguyên hành vi); khoá sai/cũ bị bỏ qua như trước. `GET /v1/llm/providers` (công khai) bỏ `masked_api_key`.
+- **B3 — UI dùng khoá quản trị**: ô "⚙️ Khoá quản trị" (tab Cấu hình LLM); khoá chỉ lưu ở trình duyệt và chỉ gửi kèm route quản trị (cấu hình LLM, test/validate, council, Dream-RSI, tạo briefing, quét digest); thiếu khoá ⇒ thông báo hướng dẫn tạo khoá.
+- **B4 — không lộ bí mật**: `app/core/redact.py` che `Bearer …`, khoá `msk_…`, `?key=`/`token=` và giá trị mọi setting `*_key|_token|_secret|_password` + khoá đặt lúc chạy (cả council endpoints) — ở structlog, mọi log stdlib qua record factory (kể cả logger riêng của uvicorn), thân lỗi và event SSE `error`.
+
+### Added — LLM qua cổng LBS (docs/37 §2)
+- **G2**: preset `custom` 3 song song / `answer_budget_s=20` / trần prompt 60.000 ký tự, ghi đè bằng `CUSTOM_LLM_MAX_INFLIGHT`, `CUSTOM_LLM_ANSWER_BUDGET_S`, `CUSTOM_LLM_MAX_PROMPT_CHARS` (0 = không giới hạn); 429/402 + `Retry-After` ⇒ `overloaded` 503 đúng số giây (cùng đường pollinations — 3 lần liên tiếp mới tạm dừng, chỉ đúng `Retry-After`, không leo thang).
+- **G3**: header `X-Muc-Dich` theo lời gọi (`answer`, `rewrite`, `research`, `briefing`, `council`, `sentiment_judge`, `verify`) — chỉ gửi tới target `custom`, không rò qua `yield` của stream.
+- G1/G4 (đổi `.env.lbs` sang cổng LBS, đo lại) chờ LBS mở cổng + chủ duyệt token (`coordination/TASKS.md` thẻ `LBS-GW`).
+
+### Added — làm việc nhiều agent
+- `scripts/board.py` (bản Python, chỉ thư viện chuẩn, của `cargo board` ở TextVN) + `coordination/` (luật R1–R22, bảng việc có `Dep`, mảnh ghi chú phát hành), AGENTS §7. Nhận việc / báo cáo 30 phút / tiếp quản khi quá hạn / giữ chỗ tệp + `guard` / khoá phát hành / pub-sub `watch`. `release.py` từ chối khi người chạy không giữ khoá phát hành hoặc có tệp thay đổi đang bị agent khác giữ chỗ. Thử thật 04/12 với `zcode-glm-66ed6ab0`: chia việc, review chéo 2 vòng (6 điểm P2/P3 đã sửa, vòng 2 PASS 6/6), board chặn đúng một lần tiếp quản nhầm.
+
+### Vận hành Lite local
+- `.env.lbs`: `DEV_ANON_ADMIN=false`, `ANONYMOUS_RATE_LIMIT_RPM=30` (sao lưu `.env.lbs.bak-20261204`). Đổi cấu hình LLM / "🧠 Tổng hợp chuyên gia" trên UI cần nhập khoá admin.
+
 ## [4.7.6] - 2026-11-30 — test single-flight streaming không còn phụ thuộc tốc độ runner
 
 ### Fixed
