@@ -1,5 +1,11 @@
 # Changelog
 
+## [4.8.2] - 2026-12-04 — CI Release + Full Pipeline Gate cài phụ thuộc theo `uv.lock`
+
+### Fixed (CI)
+- Workflow **Release** và job **Full Pipeline Gate** (`ci.yml`) cài backend bằng `pip install -e ".[dev]"` (không khoá) ⇒ lấy FastAPI mới có module telemetry gọi `opentelemetry._logs.get_logger` theo chữ ký khác bản OpenTelemetry pip chọn ⇒ `TypeError` ở `test_e2e_full_system` (Release v4.8.1 đỏ, các job Backend dùng lockfile vẫn xanh). Nay cả hai dùng `uv sync --locked --extra dev --extra mcp` như job Backend (`release.py` tự dùng `api/.venv`); Release dùng `npm ci` thay `npm install`.
+- Không đổi code ứng dụng; Lite chạy venv theo `uv.lock` nên không bị ảnh hưởng.
+
 ## [4.8.1] - 2026-12-04 — vá 2 advisory phụ thuộc làm đỏ CI v4.8.0
 
 ### Security

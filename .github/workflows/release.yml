@@ -23,25 +23,31 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-          cache: pip
-          cache-dependency-path: api/pyproject.toml
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
-          cache-dependency-path: frontend/package.json
+          cache-dependency-path: frontend/package-lock.json
 
-      - name: Install Backend Dependencies
+      # Same lockfile as the Backend jobs: an unpinned `pip install -e .` once pulled a FastAPI
+      # whose telemetry module did not match the installed OpenTelemetry (v4.8.1 Release red).
+      # release.py picks up api/.venv automatically.
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: api/uv.lock
+
+      - name: Install Backend Dependencies (from the lockfile)
         working-directory: api
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e ".[dev]"
+        run: uv sync --locked --extra dev --extra mcp
 
       - name: Install Frontend Dependencies
         working-directory: frontend
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Run Release Pipeline Verification
         run: |
