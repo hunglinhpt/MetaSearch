@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from app.api import deps
 from app.api.v1.schemas import SearchRequest
 from app.config import get_settings
-from app.core.auth import require_admin, require_operator
+from app.core.auth import require_admin_key, require_operator
 from app.core.errors import ErrorCode, MetaSearchError
 from app.extraction.chunker import Chunk
 from app.llm.citations import validate_citations
@@ -135,7 +135,9 @@ class LLMValidateRequest(BaseModel):
     timeout_s: float | None = Field(default=None, ge=0.5, le=30.0)
 
 
-def _active_config_summary() -> dict[str, Any]:
+def _active_config_summary(*, include_masked_key: bool = True) -> dict[str, Any]:
+    """Active LLM configuration. ``include_masked_key=False`` for public surfaces:
+    docs/37 B2 - even a masked key leaks 8 characters of a gateway token."""
     settings = get_settings()
     store = get_runtime_llm_store()
     override = store.get_override()
@@ -145,7 +147,7 @@ def _active_config_summary() -> dict[str, Any]:
     council_eps = store.get_council_endpoints() or parse_council_endpoint_specs(
         settings.llm_council_endpoints, settings
     )
-    return {
+    summary: dict[str, Any] = {
         "provider": target.provider,
         "provider_name": preset.name,
         "protocol": target.protocol,
@@ -156,7 +158,6 @@ def _active_config_summary() -> dict[str, Any]:
         "free_tier_type": preset.free_tier_type,
         "requires_api_key": preset.requires_api_key,
         "has_api_key": has_key,
-        "masked_api_key": mask_api_key(target.api_key),
         "fallback_provider": target.fallback_provider,
         "fallback_models": target.fallback_models,
         "extra_headers_keys": sorted(target.extra_headers.keys()),
@@ -167,6 +168,9 @@ def _active_config_summary() -> dict[str, Any]:
             {"provider": ep.provider, "model": ep.model or ep.quick_model} for ep in council_eps
         ],
     }
+    if include_masked_key:
+        summary["masked_api_key"] = mask_api_key(target.api_key)
+    return summary
 
 
 @router.get("/llm/providers", summary="List free, local, and BYO-LLM provider presets")
@@ -202,7 +206,7 @@ async def list_llm_providers() -> dict[str, Any]:
             }
         )
     return {
-        "active": _active_config_summary(),
+        "active": _active_config_summary(include_masked_key=False),
         "free_directories": FREE_LLM_DIRECTORY_SOURCES,
         "free_llm_directories": FREE_LLM_DIRECTORY_SOURCES,
         "providers": providers_out,
@@ -221,7 +225,7 @@ async def list_llm_providers() -> dict[str, Any]:
 
 @router.get(
     "/llm/config",
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_admin_key)],
     summary="Get active LLM configuration",
 )
 async def get_llm_config() -> dict[str, Any]:
@@ -230,7 +234,7 @@ async def get_llm_config() -> dict[str, Any]:
 
 @router.patch(
     "/llm/config",
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_admin_key)],
     summary="Hot-update active LLM provider, model, base_url, or API key",
 )
 async def patch_llm_config(request: LLMOverride) -> dict[str, Any]:
@@ -240,7 +244,7 @@ async def patch_llm_config(request: LLMOverride) -> dict[str, Any]:
 
 @router.post(
     "/llm/config/reset",
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_admin_key)],
     summary="Reset runtime LLM configuration back to environment defaults",
 )
 async def reset_llm_config() -> dict[str, Any]:
@@ -250,7 +254,7 @@ async def reset_llm_config() -> dict[str, Any]:
 
 @router.patch(
     "/llm/council/endpoints",
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_admin_key)],
     summary="Hot-configure the multi-endpoint panel used by the LLM Council",
 )
 async def patch_council_endpoints(request: CouncilEndpointsPatchRequest) -> dict[str, Any]:
@@ -263,7 +267,7 @@ async def patch_council_endpoints(request: CouncilEndpointsPatchRequest) -> dict
 
 @router.get(
     "/llm/dream-rsi/state",
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_admin_key)],
     summary="Inspect Dream-RSI Replay World trajectories, UCB scores, and evolved domain policies",
 )
 async def get_dream_rsi_state(
@@ -274,7 +278,7 @@ async def get_dream_rsi_state(
 
 @router.post(
     "/llm/dream-rsi/reset",
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_admin_key)],
     summary="Reset Dream-RSI Replay World trajectories and policy statistics",
 )
 async def reset_dream_rsi_state() -> dict[str, Any]:
@@ -294,15 +298,11 @@ async def run_llm_council(request: CouncilRequest, raw_request: Request) -> dict
             for ep in request.endpoints
         )
         if has_custom:
-            if settings.auth_enabled:
-                await require_admin(raw_request)
-            elif not settings.llm_byo_enabled:
-                raise MetaSearchError(
-                    ErrorCode.UNAUTHORIZED,
-                    "Custom LLM endpoints in council require admin privileges or "
-                    "LLM_BYO_ENABLED=true",
-                    status_code=403,
-                )
+            # docs/37 B2: custom endpoints (base_url / api_key / headers) send a
+            # caller-supplied secret to a caller-supplied URL - that is LLM
+            # configuration, so a real admin key is required even with AUTH_ENABLED=false
+            # (LLM_BYO_ENABLED no longer opens it to anonymous callers).
+            await require_admin_key(raw_request)
     from app.core.admission import admit
     from app.core.budget import create_budget_for_route, use_budget
 
@@ -432,16 +432,9 @@ async def analyze_domain_query(request: DomainAnalyzeRequest) -> dict[str, Any]:
 @router.post("/llm/test", summary="Test connectivity and latency of an LLM endpoint")
 async def test_llm_connection(request: LLMTestRequest, raw_request: Request) -> dict[str, Any]:
     started = time.perf_counter()
-    settings = get_settings()
     if request.llm and (request.llm.base_url or request.llm.api_key or request.llm.extra_headers):
-        if settings.auth_enabled:
-            await require_admin(raw_request)
-        elif not settings.llm_byo_enabled:
-            raise MetaSearchError(
-                ErrorCode.UNAUTHORIZED,
-                "Custom LLM target test requires admin privileges or LLM_BYO_ENABLED=true",
-                status_code=403,
-            )
+        # docs/37 B2: testing a custom target is LLM configuration - real admin key only.
+        await require_admin_key(raw_request)
     gateway = deps.get_gateway()
     if hasattr(gateway, "with_override") and request.llm is not None:
         gateway = gateway.with_override(request.llm)
@@ -490,7 +483,7 @@ async def test_llm_connection(request: LLMTestRequest, raw_request: Request) -> 
 
 @router.post(
     "/llm/validate",
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_admin_key)],
     summary="Validate API key formats and probe live auth/connectivity across configured providers",
 )
 async def validate_llm_keys(request: LLMValidateRequest | None = None) -> dict[str, Any]:

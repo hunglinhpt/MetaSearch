@@ -40,6 +40,14 @@ def configure_logging() -> None:
     level = getattr(logging, settings.log_level.upper(), logging.INFO)
 
     logging.basicConfig(format="%(message)s", stream=sys.stdout, level=level)
+    # docs/37 B4: records that bypass structlog (uvicorn, httpx) are redacted too.
+    from app.core.redact import RedactingFilter, install_record_factory, structlog_redactor
+
+    install_record_factory()
+
+    for handler in logging.getLogger().handlers:
+        if not any(isinstance(f, RedactingFilter) for f in handler.filters):
+            handler.addFilter(RedactingFilter())
 
     shared: list[Any] = [
         structlog.contextvars.merge_contextvars,
@@ -48,6 +56,7 @@ def configure_logging() -> None:
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         structlog.processors.StackInfoRenderer(),
         structlog.processors.format_exc_info,
+        structlog_redactor,  # last before rendering: covers exception text as well
     ]
     renderer: Any = (
         structlog.processors.JSONRenderer()

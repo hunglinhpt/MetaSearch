@@ -20,6 +20,7 @@ from sse_starlette.sse import EventSourceResponse
 from app.config import get_settings
 from app.core.auth import current_api_key_id, current_role
 from app.core.errors import ErrorCode, MetaSearchError
+from app.core.redact import redact_value
 from app.llm.providers import LLMOverride
 from app.orchestration.research import ResearchParams
 from app.orchestration.research_jobs import get_job_store, run_job
@@ -140,6 +141,8 @@ async def _event_stream(job, *, start_seq: int = 0) -> AsyncIterator[dict]:
         index, event = await job.wait_event(index, 15.0)
         if event is not None:
             name, data = event
+            if name == "error":
+                data = redact_value(data)  # docs/37 B4
             yield {
                 "id": str(index),
                 "event": name,
@@ -154,7 +157,7 @@ async def _event_stream(job, *, start_seq: int = 0) -> AsyncIterator[dict]:
                     yield {
                         "id": str(t_seq),
                         "event": t_event[0],
-                        "data": json.dumps(t_event[1], ensure_ascii=False),
+                        "data": json.dumps(redact_value(t_event[1]), ensure_ascii=False),
                     }
                 return
         await asyncio.sleep(0)

@@ -32,7 +32,8 @@ import re
 import time
 import weakref
 from collections import deque
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -185,6 +186,69 @@ def _parse_limit_chars(body: str) -> int | None:
     return value if 500 <= value <= 10_000_000 else None
 
 
+# docs/37 G3: why this LLM call is made. Sent as ``X-Muc-Dich`` to a ``custom``
+# target (the LBS gateway books usage per purpose; it never changes routing). Set only
+# around a single await (with_purpose) or per stream step (purposed) so the value
+# never leaks into code that consumes an async generator between yields.
+LLM_PURPOSES = frozenset(
+    {"answer", "research", "briefing", "council", "rewrite", "sentiment_judge", "verify"}
+)
+_LLM_PURPOSE: ContextVar[str | None] = ContextVar("llm_purpose", default=None)
+_PURPOSE_HEADER = "X-Muc-Dich"
+
+
+def current_llm_purpose() -> str | None:
+    return _LLM_PURPOSE.get()
+
+
+async def with_purpose[T](purpose: str, awaitable: Awaitable[T]) -> T:
+    """Await one LLM call with ``purpose`` set (docs/37 G3)."""
+    token = _LLM_PURPOSE.set(purpose if purpose in LLM_PURPOSES else None)
+    try:
+        return await awaitable
+    finally:
+        _LLM_PURPOSE.reset(token)
+
+
+async def purposed[T](purpose: str, stream: AsyncIterator[T]) -> AsyncIterator[T]:
+    """Iterate an LLM stream with ``purpose`` set only while each step runs."""
+    value = purpose if purpose in LLM_PURPOSES else None
+    iterator = stream.__aiter__()
+    try:
+        while True:
+            token = _LLM_PURPOSE.set(value)
+            try:
+                item = await iterator.__anext__()
+            except StopAsyncIteration:
+                return
+            finally:
+                _LLM_PURPOSE.reset(token)
+            yield item
+    finally:
+        aclose = getattr(iterator, "aclose", None)
+        if aclose is not None:
+            await aclose()
+
+
+def _custom_limit(attr: str) -> Any:
+    """docs/37 G2: env override for the ``custom`` preset (gateways differ).
+    None = keep the preset value; 0 = no limit."""
+    try:
+        from app.config import get_settings
+
+        return getattr(get_settings(), attr, None)
+    except Exception:
+        return None
+
+
+def _preset_limit(provider: str, preset_attr: str, env_attr: str) -> Any:
+    if provider == "custom":
+        env_value = _custom_limit(env_attr)
+        if env_value is not None:
+            return env_value or None
+    return getattr(_preset(provider), preset_attr, None)
+
+
 def _preset(provider: str) -> Any:
     from app.llm.providers import LLM_PROVIDER_PRESETS
 
@@ -193,19 +257,19 @@ def _preset(provider: str) -> Any:
 
 def provider_prompt_limit(provider: str) -> int | None:
     """Known prompt cap (chars) for ``provider``: documented preset ∧ learned from 413."""
-    documented = getattr(_preset(provider), "max_prompt_chars", None)
+    documented = _preset_limit(provider, "max_prompt_chars", "custom_llm_max_prompt_chars")
     caps = [c for c in (documented, _learned_prompt_limits.get(provider)) if c]
     return min(caps) if caps else None
 
 
 def provider_answer_budget(provider: str) -> float | None:
     """docs/36 §22: /v1/answer budget a slow, non-streaming provider declares."""
-    value = getattr(_preset(provider), "answer_budget_s", None)
+    value = _preset_limit(provider, "answer_budget_s", "custom_llm_answer_budget_s")
     return float(value) if value else None
 
 
 def provider_max_inflight(provider: str) -> int | None:
-    n = getattr(_preset(provider), "max_inflight", None)
+    n = _preset_limit(provider, "max_inflight", "custom_llm_max_inflight")
     return int(n) if n else None
 
 
@@ -385,6 +449,12 @@ class LLMGateway:
             if not target.api_key and k_lower in ("authorization", "x-api-key", "cookie"):
                 continue
             headers[k] = v
+        purpose = _LLM_PURPOSE.get()
+        if purpose and target.provider == "custom":
+            # docs/37 G3: the call's own purpose replaces CUSTOM_LLM_HEADERS' default.
+            for k in [k for k in headers if k.lower() == _PURPOSE_HEADER.lower()]:
+                del headers[k]
+            headers[_PURPOSE_HEADER] = purpose
         return headers
 
     def _body_for(

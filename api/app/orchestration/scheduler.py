@@ -32,6 +32,7 @@ from app.db.models import BlogPost
 from app.db.session import get_sessionmaker, sqlite_write_lock
 from app.extraction.chunker import Chunk
 from app.llm.citations import validate_citations
+from app.llm.gateway import with_purpose
 from app.llm.prompts import _random_delimiter
 from app.orchestration.notifier import NotificationDispatcher
 from app.retrieval.canonical import canonicalize
@@ -615,7 +616,9 @@ async def _synthesize_executive_brief(
     ]
     try:
         raw_text, _usage = await asyncio.wait_for(
-            gateway.complete(messages, model=model, max_tokens=450, task="answer"),
+            with_purpose(
+                "briefing", gateway.complete(messages, model=model, max_tokens=450, task="answer")
+            ),
             timeout=timeout_s,
         )
     except Exception as exc:

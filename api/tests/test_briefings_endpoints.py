@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 import app.api.deps as deps
 from app.config import get_settings
 from app.main import create_app
+from tests.conftest import grant_admin
 from tests.test_briefing_engine import (
     _CaptureAdapter,
     _Registry,
@@ -66,7 +67,7 @@ def test_post_briefing_success_persists_and_latest_serves_it(tmp_path, monkeypat
     try:
         # `with` keeps one portal loop alive across requests — required so the
         # background persist task is not cancelled at request teardown.
-        with TestClient(create_app()) as client:
+        with TestClient(grant_admin(create_app())) as client:
             resp = client.post("/v1/briefings/macro_economy")
             assert resp.status_code == 200, resp.text
             detail = resp.json()
@@ -103,6 +104,7 @@ def test_post_briefing_no_evidence_returns_honest_503(client, monkeypatch):
     adapter = _CaptureAdapter([])  # no fresh articles in window
     monkeypatch.setattr(deps, "get_registry", lambda: _Registry([("google_news", "news", adapter)]))
     monkeypatch.setattr(deps, "get_gateway", lambda: _StubGateway("ignored"))
+    grant_admin(client.app)
     resp = client.post("/v1/briefings/macro_economy")
     assert resp.status_code == 503
     body = resp.json()
@@ -117,7 +119,7 @@ def test_post_briefing_inflight_returns_429_single_flight():
     blocker = loop.create_task(asyncio.sleep(60))
     bmod._active["macro_economy"] = blocker
     try:
-        with TestClient(create_app()) as client:
+        with TestClient(grant_admin(create_app())) as client:
             resp = client.post("/v1/briefings/macro_economy")
         assert resp.status_code == 429
         assert resp.headers.get("retry-after") == "20"
@@ -182,7 +184,7 @@ def test_latest_prefers_briefing_tag_over_newer_scanner_digest(tmp_path, monkeyp
                 await session.commit()
 
         asyncio.run(_seed())
-        with TestClient(create_app()) as client:
+        with TestClient(grant_admin(create_app())) as client:
             resp = client.get("/v1/briefings/macro_economy/latest")
         assert resp.status_code == 200
         body = resp.json()
@@ -233,7 +235,7 @@ def test_latest_404_when_only_non_briefing_rows_exist(tmp_path, monkeypatch):
                 await session.commit()
 
         asyncio.run(_seed())
-        with TestClient(create_app()) as client:
+        with TestClient(grant_admin(create_app())) as client:
             resp = client.get("/v1/briefings/macro_economy/latest")
         assert resp.status_code == 404
         assert "no persisted AI briefing" in resp.json()["error"]["message"]

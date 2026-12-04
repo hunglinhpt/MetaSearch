@@ -83,3 +83,22 @@ def settings():
 def client() -> TestClient:
     with TestClient(create_app()) as test_client:
         yield test_client
+
+
+def grant_admin(application):
+    """docs/37 B2: LLM-configuration and briefing routes require a real admin key
+    (``require_admin_key``). Functional tests of those routes grant an admin context;
+    the 401/403/200 matrix itself is tested with real keys in test_v48_lite_security.py."""
+    from app.core.auth import AuthContext, require_admin_key
+
+    async def _admin() -> AuthContext:
+        return AuthContext(key_id="test-admin", name="test-admin", role="admin", rate_limit_rpm=0)
+
+    application.dependency_overrides[require_admin_key] = _admin
+    return application
+
+
+def revoke_admin(application) -> None:
+    from app.core.auth import require_admin_key
+
+    application.dependency_overrides.pop(require_admin_key, None)

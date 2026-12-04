@@ -19,7 +19,12 @@ from app.cache import dispose_redis
 from app.config import get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging, get_logger
-from app.core.middleware import RequestContextMiddleware, SecurityHeadersMiddleware
+from app.core.middleware import (
+    HostAllowlistMiddleware,
+    RequestContextMiddleware,
+    SecurityHeadersMiddleware,
+    allowed_host_set,
+)
 from app.db.session import dispose_engine
 from app.http import dispose_http_client
 
@@ -389,6 +394,19 @@ def create_app() -> FastAPI:
     # middleware above, outside the router) gets the same headers as /v1.
     if settings.security_headers_enabled:
         app.add_middleware(SecurityHeadersMiddleware, hsts_max_age_s=settings.hsts_max_age_s)
+    # docs/37 B1: added after everything else = outermost, so a foreign Host header
+    # is refused before the UI, /v1, SSE or /metrics run any code.
+    allowed_hosts = allowed_host_set(
+        settings.api_host, settings.api_port, settings.allowed_hosts, test=settings.is_test
+    )
+    if allowed_hosts:
+        app.add_middleware(HostAllowlistMiddleware, allowed=allowed_hosts)
+    elif settings.is_test and settings.api_host in ("127.0.0.1", "localhost", "::1"):
+        logger.warning(
+            "host_allowlist_off_in_test",
+            hint="ENVIRONMENT=test disables the DNS-rebinding Host check unless "
+            "ALLOWED_HOSTS is set - never run a real Lite with ENVIRONMENT=test",
+        )
     return app
 
 

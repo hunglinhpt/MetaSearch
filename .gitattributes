@@ -1,0 +1,2 @@
+# coordination/README.md: append-only board, two agents append concurrently (TextVN G21)
+coordination/board.jsonl text eol=lf merge=union

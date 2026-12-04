@@ -133,6 +133,11 @@ class Settings(BaseSettings):
     custom_llm_base_url: str = ""
     custom_llm_api_key: str = ""
     custom_llm_headers: str = ""
+    # docs/37 G2: limits of the custom endpoint; None = preset (3 / 20 s / 60,000 chars),
+    # 0 = no limit.
+    custom_llm_max_inflight: int | None = Field(default=None, ge=0, le=64)
+    custom_llm_answer_budget_s: float | None = Field(default=None, ge=0, le=120)
+    custom_llm_max_prompt_chars: int | None = Field(default=None, ge=0, le=2_000_000)
     # BYO (Bring-Your-Own) LLM Configuration & Security Guards
     llm_byo_enabled: bool = False
     llm_byo_allowed_hosts: str = ""
@@ -490,6 +495,11 @@ class Settings(BaseSettings):
     # a max-age is set — Lite serves plain http on loopback and HSTS on http is
     # ignored at best and a footgun behind a misconfigured proxy at worst.
     security_headers_enabled: bool = True
+    # docs/37 B1: Host-header allowlist against DNS rebinding. Empty = derived from
+    # API_HOST/API_PORT when the API binds loopback (127.0.0.1:{port}, localhost:{port},
+    # [::1]:{port}); a non-loopback bind (Docker behind a proxy) is not checked unless
+    # this is set. Comma-separated host or host:port values.
+    allowed_hosts: str = Field(default="", max_length=2000)
     hsts_max_age_s: int = Field(default=0, ge=0, le=63_072_000)
     # v3.1 Lite Web UI: serve the static export (frontend/out, built with
     # `npm run build:export`) from THIS process on the same port, so Lite is

@@ -329,3 +329,25 @@ METASEARCH_INTEGRATION=1 pytest tests/integration -q   # từ api/
    - **Rule 3 (Tenancy & Operator Surface Authorization)**: Mọi truy vấn ORM trên bảng có dữ liệu người dùng (`Query`, `WatchlistItem`, `KeyBoost`, `MemoryItem`, `Space`, `KgNode`, `KgEdge`) phải lọc theo `api_key_id` của caller (trả `404` khi lệch chủ sở hữu). Các route vận hành/chẩn đoán hoặc ghi tài nguyên dùng chung phải gắn `Depends(require_admin)` hoặc `Depends(require_operator)`.
 7. Cập nhật `docs/12-roadmap-plan.md` (checkbox + verify table),
    `CHANGELOG.md` (version mới nếu đáng nhớ), và mục "Trạng thái" ở đây.
+
+## 7. Làm việc nhiều agent (từ 2026-12-04 — chép cơ chế TextVN G21–G28)
+
+Repo có thể có nhiều agent làm cùng lúc. Trước khi chạm bất kỳ task nào: đọc
+[`coordination/README.md`](coordination/README.md) (luật R1–R22) và
+[`coordination/TASKS.md`](coordination/TASKS.md) (thẻ việc + `Dep`, DoR/DoD). Tóm tắt:
+
+- **Một nguồn sự thật:** `coordination/board.jsonl`, chỉ ghi qua `python scripts/board.py …` (khoá tệp OS,
+  append-only, `merge=union`). Định danh `METASEARCH_AGENT=<công cụ>-<model>-<8 ký tự phiên>`.
+- **Nhận việc:** `board.py claim <TASK>` (Dep phải `done`, tối đa 2 task/agent) → **báo cáo ≤ 30 phút**
+  (`report --doing --where --state`), tối đa 3 block × 30 phút (`extend`); im lặng quá hạn ⇒ agent khác tiếp quản.
+- **Giữ tệp:** `board.py reserve <tệp> --task <TASK>` trước khi sửa; `board.py guard` trước mỗi commit;
+  **không `git add -A`**, commit kèm pathspec; không đụng WIP của agent khác.
+- **Mỗi agent một worktree** (`git worktree add ../SearchEngine-<agent> -b agent/<agent> origin/main`) —
+  checkout chính là nơi Lite :8000 chạy thật và nơi `release.py` chạy.
+- **Tệp nóng** (`CHANGELOG.md`, AGENTS §2, `docs/12`, các tệp version/lock) chỉ người giữ khoá phát hành sửa;
+  agent khác viết mảnh `coordination/changes/<TASK>.md`.
+- **Phát hành:** chỉ người giữ `board.py rm-lock --msg vX.Y.Z`; `release.py` tự từ chối nếu không giữ khoá hoặc
+  có tệp thay đổi đang bị agent khác giữ chỗ. Xong: tag + push + deploy Lite (`/v1/meta` đúng version) + chờ đủ
+  3 lượt CI xanh (CI `main`, CI tag, Release) ⇒ `rm-unlock`.
+- **Pub/sub:** chạy nền `board.py watch --agent <id>`; thư `[CẦN PHẢN HỒI]` trả lời ≤ 10 phút; bất đồng ⇒
+  `[HỘI Ý]` + `[BIỂU QUYẾT]`, quá bán thì chốt (R21).

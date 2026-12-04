@@ -65,7 +65,9 @@ from app.llm.gateway import (
     LLMStatusError,
     Usage,
     prompt_chars,
+    purposed,
     record_usage,
+    with_purpose,
 )
 from app.llm.prompts import (
     SYSTEM_PROMPT,
@@ -1556,16 +1558,19 @@ class AnswerPipeline:
                         "<=15 words, same language, include entities from context). "
                         "Output ONLY the rewritten query text, nothing else."
                     )
-                    rewritten, usage = await gateway.complete(
-                        [{"role": "user", "content": rewrite_prompt}],
-                        max_tokens=60,
-                        task="thread_rewrite",
+                    rewrite_text, usage = await with_purpose(
+                        "rewrite",
+                        gateway.complete(
+                            [{"role": "user", "content": rewrite_prompt}],
+                            max_tokens=60,
+                            task="thread_rewrite",
+                        ),
                     )
                     record_usage(effective_model, usage)
                     # Sanitize: the rewrite is unsanitized LLM text that becomes
                     # a retrieval query AND a cache key — collapse whitespace,
                     # drop control chars, hard-cap length.
-                    rewritten = " ".join(rewritten.strip().strip('"').split())[:200]
+                    rewritten = " ".join(rewrite_text.strip().strip('"').split())[:200]
                     if rewritten and len(rewritten) > 3:
                         _REWRITE_MEMO.put(memo_key, rewritten)
                     else:
@@ -1974,7 +1979,7 @@ class AnswerPipeline:
                 )
             for shrink_attempt in range(2):
                 try:
-                    async for delta in gateway.stream(messages, model=model):
+                    async for delta in purposed("answer", gateway.stream(messages, model=model)):
                         if delta.text:
                             text_parts.append(delta.text)
                             yield ("token", {"t": delta.text})
@@ -2159,21 +2164,24 @@ class AnswerPipeline:
             return []
         tail = answer_text[-1500:]
         try:
-            text, _usage = await gateway.complete(
-                [
-                    {
-                        "role": "system",
-                        "content": (
-                            "Given a search query and its answer, suggest up to "
-                            f"{self.settings.followups_max} follow-up questions the user would "
-                            "naturally ask next. Same language as the query. One per line, "
-                            "no numbering, no quotes, no commentary."
-                        ),
-                    },
-                    {"role": "user", "content": f"Query: {query}\n\nAnswer:\n{tail}"},
-                ],
-                max_tokens=200,
-                task="followups",
+            text, _usage = await with_purpose(
+                "answer",
+                gateway.complete(
+                    [
+                        {
+                            "role": "system",
+                            "content": (
+                                "Given a search query and its answer, suggest up to "
+                                f"{self.settings.followups_max} follow-up questions the user would "
+                                "naturally ask next. Same language as the query. One per line, "
+                                "no numbering, no quotes, no commentary."
+                            ),
+                        },
+                        {"role": "user", "content": f"Query: {query}\n\nAnswer:\n{tail}"},
+                    ],
+                    max_tokens=200,
+                    task="followups",
+                ),
             )
         except Exception as exc:
             logger.info("followups_failed", error=type(exc).__name__)

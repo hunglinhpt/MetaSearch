@@ -6,6 +6,7 @@ response body and breaks Server-Sent Events streaming.
 
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from contextvars import ContextVar
@@ -169,6 +170,93 @@ _BASE_SECURITY_HEADERS: tuple[tuple[bytes, bytes], ...] = (
 )
 # JSON/SSE/audio API responses never render as documents: lock them down fully.
 _API_CSP = (b"content-security-policy", b"default-src 'none'; frame-ancestors 'none'")
+
+
+_LOOPBACK_BINDS = frozenset({"127.0.0.1", "localhost", "::1", "[::1]"})
+
+
+def allowed_host_set(api_host: str, api_port: int, configured: str, *, test: bool) -> set[str]:
+    """docs/37 B1: the Host header values this server answers to; empty = no check."""
+    explicit = {h.strip().lower() for h in (configured or "").split(",") if h.strip()}
+    if explicit:
+        return explicit
+    if (api_host or "").strip().lower() not in _LOOPBACK_BINDS:
+        return set()  # bound beyond loopback (Docker/proxy): Host varies, not checked
+    if test:
+        # Test transports use arbitrary hosts (testserver, http://t, ...): the check is
+        # exercised only where a test sets ALLOWED_HOSTS explicitly (test_v48_lite_security).
+        return set()
+    # Hostnames only: DNS rebinding is about the NAME the browser sends; matching the
+    # port too turned an API_PORT that differs from uvicorn's --port into a 403 on every
+    # request (review P3-2). An explicit "host:port" entry still matches exactly.
+    return {"127.0.0.1", "localhost", "[::1]"}
+
+
+def host_without_port(host: str) -> str:
+    host = host.strip().lower()
+    if host.startswith("["):  # [::1]:8000
+        end = host.find("]")
+        return host[: end + 1] if end != -1 else host
+    return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+
+
+def host_allowed(host: str, allowed: set[str]) -> bool:
+    """Exact entry (``host:port``) or a port-less entry matching the hostname."""
+    host = host.strip().lower()
+    return host in allowed or host_without_port(host) in allowed
+
+
+class HostAllowlistMiddleware:
+    """docs/37 B1 - pure ASGI, before any route (UI, /v1, SSE, /metrics).
+
+    A web page the user opens can make its own domain resolve to 127.0.0.1 (DNS
+    rebinding) and then call this loopback API from the browser: the browser sends
+    ``Host: evil.example:8000``. Only the real ``Host`` header counts -
+    ``X-Forwarded-Host`` is never read, so it cannot vouch for a request.
+    """
+
+    def __init__(self, app: ASGIApp, *, allowed: set[str]) -> None:
+        self.app = app
+        self._allowed = {h.lower() for h in allowed}
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] not in ("http", "websocket") or not self._allowed:
+            await self.app(scope, receive, send)
+            return
+        host = ""
+        for key, value in scope.get("headers") or []:
+            if key == b"host":
+                host = value.decode("latin-1").strip().lower()
+                break
+        if host_allowed(host, self._allowed):
+            await self.app(scope, receive, send)
+            return
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        body = json.dumps(
+            {
+                "error": {
+                    "code": "forbidden_host",
+                    "message": "Host header is not allowed for this server",
+                    "details": {},
+                    "request_id": None,
+                }
+            }
+        ).encode()
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 403,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode()),
+                    (b"x-content-type-options", b"nosniff"),
+                    (b"cache-control", b"no-store"),
+                ],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})
 
 
 class SecurityHeadersMiddleware:

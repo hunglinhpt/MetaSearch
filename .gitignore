@@ -63,3 +63,6 @@ api/evals/reports/
 
 # docs/36 S23: Lite service PID file (scripts/windows/metasearch-lite.ps1)
 api/.lite-*.pid
+
+# multi-agent board: OS lock sidecar (scripts/board.py)
+coordination/board.lock

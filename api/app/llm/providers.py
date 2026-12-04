@@ -544,6 +544,12 @@ LLM_PROVIDER_PRESETS: dict[str, LLMProviderPreset] = {
             "(LiteLLM Proxy, vLLM Cluster, Kong AI Gateway, Azure OpenAI, AWS Bedrock Gateway, "
             "or any OpenAI/Anthropic-compatible endpoint) with custom URL, API key, and headers."
         ),
+        # docs/37 G2: sized for the LBS loopback gateway (3 concurrent, 1,500/day,
+        # lbs-report may think ~120 s). Override per gateway with CUSTOM_LLM_MAX_INFLIGHT,
+        # CUSTOM_LLM_ANSWER_BUDGET_S, CUSTOM_LLM_MAX_PROMPT_CHARS (0 = no limit).
+        max_prompt_chars=60_000,
+        max_inflight=3,
+        answer_budget_s=20.0,
         recommended_models=[
             "gpt-4o-mini",
             "gpt-4o",

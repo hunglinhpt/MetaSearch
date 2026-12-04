@@ -35,7 +35,7 @@ from app.core.offload import run_cpu
 from app.extraction.chunker import Chunk, chunk_markdown
 from app.extraction.scraper import PageContent, Scraper
 from app.llm.citations import check_claims, split_sentences, validate_citations
-from app.llm.gateway import LLMError, LLMGateway, Usage
+from app.llm.gateway import LLMError, LLMGateway, Usage, purposed, with_purpose
 from app.llm.prompts import SYSTEM_PROMPT, _random_delimiter, flag_injection
 from app.llm.providers import LLMOverride
 from app.orchestration import persist
@@ -1290,10 +1290,13 @@ class ResearchPipeline:
                         conflicts=remapped_conflicts,
                     )
                     report_truncated = False
-                    async for delta in gateway.stream(
-                        messages,
-                        model=report_model,
-                        max_tokens=self.settings.research_report_max_tokens,
+                    async for delta in purposed(
+                        "research",
+                        gateway.stream(
+                            messages,
+                            model=report_model,
+                            max_tokens=self.settings.research_report_max_tokens,
+                        ),
                     ):
                         if delta.text:
                             answer_parts.append(delta.text)
@@ -1694,10 +1697,13 @@ class ResearchPipeline:
         """STORM-style perspective + outline synthesis with deterministic fail-open."""
         fallback = _default_outline(question, harness)
         try:
-            text, usage = await gateway.complete(
-                _outline_messages(question, harness=harness),
-                model=model,
-                task="outline",
+            text, usage = await with_purpose(
+                "research",
+                gateway.complete(
+                    _outline_messages(question, harness=harness),
+                    model=model,
+                    task="outline",
+                ),
             )
             parsed = _extract_json(text)
             sections = [str(s).strip() for s in parsed.get("sections", []) if str(s).strip()][:8]
@@ -1756,10 +1762,13 @@ class ResearchPipeline:
         gw = gateway or self.gateway
         eff_model = model or self.settings.llm_quick_model
         try:
-            text, usage = await gw.complete(
-                _planner_messages(question, breadth, lang, harness=h),
-                model=eff_model,
-                task="planner",
+            text, usage = await with_purpose(
+                "research",
+                gw.complete(
+                    _planner_messages(question, breadth, lang, harness=h),
+                    model=eff_model,
+                    task="planner",
+                ),
             )
             parsed = _extract_json(text)
             sub_queries = [
@@ -1831,10 +1840,13 @@ class ResearchPipeline:
         gw = gateway or self.gateway
         eff_model = model or self.settings.llm_quick_model
         try:
-            text, usage = await gw.complete(
-                _extractor_messages(question, capped, harness=harness),
-                model=eff_model,
-                task="extractor",
+            text, usage = await with_purpose(
+                "research",
+                gw.complete(
+                    _extractor_messages(question, capped, harness=harness),
+                    model=eff_model,
+                    task="extractor",
+                ),
             )
             parsed = _extract_json(text)
             learnings = [

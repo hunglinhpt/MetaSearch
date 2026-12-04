@@ -29,6 +29,7 @@ from app.main import app
 from app.orchestration.engine_store import InMemoryEngineStore
 from app.retrieval.models import EngineConfig, RawResult
 from app.retrieval.reranker import HeuristicReranker
+from tests.conftest import grant_admin, revoke_admin
 
 
 def _sse_response(events: list[str]) -> httpx.Response:
@@ -329,7 +330,9 @@ class TestLLMEndpointsAndExternalIntegration:
         monkeypatch.setattr(deps, "get_gateway", lambda: _FakeGateway())
         monkeypatch.setattr(deps, "get_reranker", lambda: HeuristicReranker())
         deps.reset_pipelines()
+        grant_admin(app)
         yield
+        revoke_admin(app)
         get_runtime_llm_store().reset()
 
     def test_get_and_patch_llm_config(self) -> None:

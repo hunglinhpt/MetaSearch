@@ -17,6 +17,7 @@ import TrustPanel from "../components/TrustPanel";
 import SentimentPanel from "../components/SentimentPanel";
 import SpacesPanel from "../components/SpacesPanel";
 import ThemeToggle from "../components/ThemeToggle";
+import AdminKeyField from "../components/AdminKeyField";
 import { dictationIsSupported, mergeTranscripts, startDictation, type DictationHandle } from "../lib/dictation";
 import AnswerMarkdown from "../components/AnswerMarkdown";
 import {
@@ -1359,6 +1360,7 @@ export default function HomePage() {
       {/* --- TAB 3: LLM CONFIGURATION & EXTERNAL SYSTEM INTEGRATION --- */}
       {activeTab === "llm" && (
         <section style={{ display: "grid", gap: "1.2rem" }}>
+          <AdminKeyField />
           {activeLlm && (
             <div className="card">
               <h2 style={{ margin: "0 0 0.5rem", fontSize: "1.1rem" }}>

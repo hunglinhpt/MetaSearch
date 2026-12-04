@@ -21,6 +21,7 @@ from app.core.auth import current_api_key_id
 from app.core.budget import RequestBudget, create_budget_for_route, get_current_budget, use_budget
 from app.core.errors import ErrorCode, MetaSearchError
 from app.core.logging import get_logger
+from app.core.redact import redact_value
 from app.db.models import Answer, Query
 from app.llm.providers import coerce_council_endpoints
 from app.orchestration.pipeline import Event, SearchParams
@@ -362,6 +363,8 @@ async def _sse(
             if event is None:
                 break
             name, data = event
+            if name == "error":
+                data = redact_value(data)  # docs/37 B4: upstream text may echo a key
             yield {"event": name, "data": json.dumps(data, ensure_ascii=False)}
     finally:
         task.cancel()

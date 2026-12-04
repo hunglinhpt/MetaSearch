@@ -16,6 +16,7 @@ import re
 
 from app.config import Settings
 from app.core.logging import get_logger
+from app.llm.gateway import with_purpose
 
 logger = get_logger(__name__)
 
@@ -70,16 +71,19 @@ async def expand_query(
     if provider == "none":
         return []
     try:
-        text, _usage = await gateway.complete(
-            [
-                {
-                    "role": "system",
-                    "content": _EXPAND_SYSTEM.format(n=settings.query_expansion_max_variants),
-                },
-                {"role": "user", "content": query + (f"\nlang: {lang}" if lang else "")},
-            ],
-            max_tokens=160,
-            task="expand",
+        text, _usage = await with_purpose(
+            "rewrite",
+            gateway.complete(
+                [
+                    {
+                        "role": "system",
+                        "content": _EXPAND_SYSTEM.format(n=settings.query_expansion_max_variants),
+                    },
+                    {"role": "user", "content": query + (f"\nlang: {lang}" if lang else "")},
+                ],
+                max_tokens=160,
+                task="expand",
+            ),
         )
     except Exception as exc:
         logger.info("query_expansion_failed", error=type(exc).__name__)

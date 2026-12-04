@@ -40,6 +40,7 @@ from app.llm.citations import (
     numbers_in,
     split_sentences,
 )
+from app.llm.gateway import with_purpose
 from app.retrieval.merger import _effective_domain
 from app.retrieval.tiers import domain_tier, tier_score
 
@@ -674,8 +675,11 @@ async def llm_relabel(
         return False
     try:
         async with asyncio.timeout(timeout_s):
-            text, _usage = await gateway.complete(
-                build_judge_messages(claim, evidence), max_tokens=400, task="intent"
+            text, _usage = await with_purpose(
+                "verify",
+                gateway.complete(
+                    build_judge_messages(claim, evidence), max_tokens=400, task="intent"
+                ),
             )
     except Exception as exc:  # fail-open: keep lexical labels
         logger.warning("verify_llm_judge_failed", error=type(exc).__name__)

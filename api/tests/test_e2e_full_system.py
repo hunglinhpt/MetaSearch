@@ -37,6 +37,7 @@ from app.main import app
 from app.orchestration.engine_store import InMemoryEngineStore
 from app.retrieval.models import EngineConfig, RawResult
 from app.retrieval.reranker import HeuristicReranker
+from tests.conftest import grant_admin, revoke_admin
 
 
 class _CouncilAwareFakeGateway:
@@ -195,8 +196,12 @@ def e2e_client(monkeypatch):
     monkeypatch.setattr(deps, "get_reranker", lambda: HeuristicReranker())
     deps.reset_pipelines()
 
-    with TestClient(app) as client:
-        yield client
+    grant_admin(app)
+    try:
+        with TestClient(app) as client:
+            yield client
+    finally:
+        revoke_admin(app)
 
     get_runtime_llm_store().reset()
     get_dream_rsi_store().reset()

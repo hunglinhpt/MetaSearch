@@ -32,6 +32,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
+from app.llm.gateway import with_purpose
 from app.retrieval.adapters.google_news import resolve_publisher_url
 from app.retrieval.aliases import resolve_alias_tickers
 from app.retrieval.sentiment_quant import (
@@ -2984,10 +2985,13 @@ async def run_llm_sentiment_judge(
     )
     try:
         res = await _asyncio.wait_for(
-            gateway.complete(
-                [{"role": "user", "content": prompt}],
-                max_tokens=220,
-                task="sentiment_judge",
+            with_purpose(
+                "sentiment_judge",
+                gateway.complete(
+                    [{"role": "user", "content": prompt}],
+                    max_tokens=220,
+                    task="sentiment_judge",
+                ),
             ),
             timeout=timeout_s,
         )

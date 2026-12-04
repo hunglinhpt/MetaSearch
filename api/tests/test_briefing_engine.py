@@ -397,6 +397,9 @@ def test_briefing_channels_endpoint(client):
 
 
 def test_briefing_unknown_channel_400(client):
+    from tests.conftest import grant_admin
+
+    grant_admin(client.app)
     resp = client.post("/v1/briefings/no_such_channel")
     assert resp.status_code == 400
     assert "Valid channels" in resp.json()["error"]["message"]

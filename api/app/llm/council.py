@@ -35,7 +35,7 @@ from app.core.json_utils import extract_json_object
 from app.core.logging import get_logger
 from app.extraction.chunker import Chunk
 from app.llm.citations import validate_citations
-from app.llm.gateway import LLMError, LLMGateway, LLMUpstreamError, Usage
+from app.llm.gateway import LLMError, LLMGateway, LLMUpstreamError, Usage, purposed
 from app.llm.prompts import SYSTEM_PROMPT, render_context
 from app.llm.providers import LLMOverride, get_runtime_llm_store, parse_council_endpoint_specs
 from app.retrieval.domain_intelligence import (
@@ -496,7 +496,7 @@ class DreamRSICouncilEngine:
             )
             try:
                 parts: list[str] = []
-                async for delta in gw.stream(messages, model=mod):
+                async for delta in purposed("council", gw.stream(messages, model=mod)):
                     if delta.text:
                         parts.append(delta.text)
                     if delta.usage is not None and usage_sink is not None:
@@ -683,7 +683,9 @@ class DreamRSICouncilEngine:
             reviewer_label = f"{reviewer_prov}:{reviewer_model}"
             scores_map: dict[str, tuple[float, str, str, str]] = {}
             parts: list[str] = []
-            async for delta in gw.stream(review_messages, model=reviewer_model):
+            async for delta in purposed(
+                "council", gw.stream(review_messages, model=reviewer_model)
+            ):
                 if delta.text:
                     parts.append(delta.text)
                 if delta.usage is not None and usage_sink is not None:
@@ -846,7 +848,9 @@ class DreamRSICouncilEngine:
         chairman_prov = chairman_ov.provider or getattr(gw, "provider", self.settings.llm_provider)
         try:
             parts: list[str] = []
-            async for delta in gw.stream(chairman_messages, model=chairman_model, task="report"):
+            async for delta in purposed(
+                "council", gw.stream(chairman_messages, model=chairman_model, task="report")
+            ):
                 if delta.text:
                     parts.append(delta.text)
                 if delta.usage is not None and usage_sink is not None:

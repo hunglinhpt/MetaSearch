@@ -31,6 +31,9 @@ class ErrorCode(StrEnum):
     TTS_UPSTREAM_ERROR = "tts_upstream_error"
     # docs/35 M4: the origin's TLS certificate did not verify; nothing was escalated.
     TLS_VERIFY_FAILED = "tls_verify_failed"
+    # docs/37 B1: the Host header is not one this loopback server answers to
+    # (DNS rebinding from a web page in the user's browser).
+    FORBIDDEN_HOST = "forbidden_host"
     INTERNAL = "internal"
 
 
@@ -46,6 +49,7 @@ HTTP_STATUS: dict[ErrorCode, int] = {
     ErrorCode.TTS_DISABLED: 503,
     ErrorCode.TTS_UPSTREAM_ERROR: 502,
     ErrorCode.TLS_VERIFY_FAILED: 502,
+    ErrorCode.FORBIDDEN_HOST: 403,
     ErrorCode.DEADLINE_EXCEEDED: 504,
     ErrorCode.INTERNAL: 500,
 }
@@ -71,11 +75,14 @@ class MetaSearchError(Exception):
         self.headers = headers or {}
 
     def to_payload(self, request_id: str | None = None) -> dict[str, Any]:
+        # docs/37 B4: an upstream message can echo a key/header back - never ship it.
+        from app.core.redact import redact_value
+
         return {
             "error": {
                 "code": self.code.value,
-                "message": self.message,
-                "details": self.details,
+                "message": redact_value(self.message),
+                "details": redact_value(self.details),
                 "request_id": request_id,
             }
         }

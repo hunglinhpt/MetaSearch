@@ -41,6 +41,7 @@ from urllib.parse import urlsplit
 from app.config import get_settings
 from app.core.logging import get_logger
 from app.core.singleflight import SingleFlight
+from app.llm.gateway import with_purpose
 from app.orchestration.briefing_registry import BriefingChannel, channel_to_topic_view
 from app.retrieval.models import RawResult
 from app.retrieval.simhash import is_near_duplicate, simhash64
@@ -474,13 +475,16 @@ class BriefingEngine:
         review_enabled = bool(getattr(settings, "briefing_review_enabled", True))
 
         try:
-            draft, _usage = await self.gateway.complete(
-                [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-                max_tokens=1600,
-                task="briefing",
+            draft, _usage = await with_purpose(
+                "briefing",
+                self.gateway.complete(
+                    [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": user},
+                    ],
+                    max_tokens=1600,
+                    task="briefing",
+                ),
             )
         except Exception as exc:
             logger.warning(
@@ -507,21 +511,25 @@ class BriefingEngine:
             if blocking and blocking[0].get("issues"):
                 issues = "\n".join(f"- {i}" for i in blocking[0]["issues"][:5])
                 try:
-                    revised, _u2 = await self.gateway.complete(
-                        [
-                            {"role": "system", "content": system},
-                            {
-                                "role": "user",
-                                "content": (
-                                    f"{user}\n\nBẢN NHÁP HIỆN TẠI:\n{draft}\n\n"
-                                    f"PHẢN BIỆN CẦN XỬ LÝ:\n{issues}\n\n"
-                                    "Chỉnh sửa bản nháp theo phản biện (vẫn giữ cấu trúc + [n]); "
-                                    "chỉ dùng bằng chứng trên."
-                                ),
-                            },
-                        ],
-                        max_tokens=1600,
-                        task="briefing_revision",
+                    revised, _u2 = await with_purpose(
+                        "briefing",
+                        self.gateway.complete(
+                            [
+                                {"role": "system", "content": system},
+                                {
+                                    "role": "user",
+                                    "content": (
+                                        f"{user}\n\nBẢN NHÁP HIỆN TẠI:\n{draft}\n\n"
+                                        f"PHẢN BIỆN CẦN XỬ LÝ:\n{issues}\n\n"
+                                        "Chỉnh sửa bản nháp theo phản biện "
+                                        "(vẫn giữ cấu trúc + [n]); "
+                                        "chỉ dùng bằng chứng trên."
+                                    ),
+                                },
+                            ],
+                            max_tokens=1600,
+                            task="briefing_revision",
+                        ),
                     )
                     revised, s2, _r2 = _strip_unverified(revised, evidence, today=now)
                     draft = revised or draft
@@ -593,20 +601,23 @@ class BriefingEngine:
                 "issues": [],
             }
             try:
-                text, _usage = await self.gateway.complete(
-                    [
-                        {"role": "system", "content": role_prompt},
-                        {
-                            "role": "user",
-                            "content": (
-                                f"Kênh: {channel.name} (persona: {channel.persona_name})\n"
-                                f"Bằng chứng:\n{_evidence_packet(evidence)}\n\n"
-                                f"BẢN NHÁP CẦN PHẢN BIỆN:\n{draft}\n"
-                            ),
-                        },
-                    ],
-                    max_tokens=400,
-                    task="briefing_review",
+                text, _usage = await with_purpose(
+                    "briefing",
+                    self.gateway.complete(
+                        [
+                            {"role": "system", "content": role_prompt},
+                            {
+                                "role": "user",
+                                "content": (
+                                    f"Kênh: {channel.name} (persona: {channel.persona_name})\n"
+                                    f"Bằng chứng:\n{_evidence_packet(evidence)}\n\n"
+                                    f"BẢN NHÁP CẦN PHẢN BIỆN:\n{draft}\n"
+                                ),
+                            },
+                        ],
+                        max_tokens=400,
+                        task="briefing_review",
+                    ),
                 )
                 parsed = _parse_review(text)
                 verdict.update(parsed)

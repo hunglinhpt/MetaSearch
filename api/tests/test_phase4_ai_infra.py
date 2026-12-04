@@ -46,6 +46,7 @@ from app.orchestration.skill_orchestrator import get_task_observer, list_skills,
 from app.retrieval import memory as mem_mod
 from app.retrieval.models import EngineConfig, RawResult
 from app.retrieval.reranker import HeuristicReranker
+from tests.conftest import grant_admin
 
 # ---------------------------------------------------------------------------
 # 1. OmniRoute-inspired Key Validation & Intelligent Multi-Provider Routing
@@ -490,6 +491,7 @@ async def test_http_endpoints_validate_health_skills_and_progressive_memory(
     deps.reset_pipelines()
 
     app = create_app()
+    grant_admin(app)  # docs/37 B2: /v1/llm/validate needs a real admin key
     with TestClient(app) as client:
         # 1. Dry-run key validation endpoint
         val_resp = client.post("/v1/llm/validate", json={"dry_run": True})

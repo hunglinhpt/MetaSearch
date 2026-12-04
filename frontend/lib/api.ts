@@ -339,6 +339,47 @@ export class ApiError extends Error {
   }
 }
 
+// docs/37 B3: LLM configuration, briefing generation and digest scans need a real
+// admin key (the server no longer treats anonymous loopback callers as admin). The key
+// lives only in this browser and is sent ONLY to those admin routes - never to reads.
+export const ADMIN_KEY_STORAGE = "metasearch.adminKey";
+
+export function getAdminKey(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return (window.localStorage.getItem(ADMIN_KEY_STORAGE) ?? "").trim();
+  } catch {
+    return "";
+  }
+}
+
+export function setAdminKey(key: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    const k = key.trim();
+    if (k) window.localStorage.setItem(ADMIN_KEY_STORAGE, k);
+    else window.localStorage.removeItem(ADMIN_KEY_STORAGE);
+  } catch {
+    /* storage blocked: the key simply is not remembered */
+  }
+}
+
+export function adminHeaders(base: Record<string, string> = {}): Record<string, string> {
+  const key = getAdminKey();
+  return key ? { ...base, Authorization: `Bearer ${key}` } : { ...base };
+}
+
+export const ADMIN_KEY_HINT =
+  "Thao tác quản trị cần khoá quản trị — nhập ở tab 🤖 Cấu Hình LLM → ⚙️ Khoá quản trị (tạo bằng: python -m app.cli keys create owner-ui --role admin).";
+
+async function parseAdminError(resp: Response): Promise<ApiError> {
+  const err = await parseError(resp);
+  if (resp.status === 401 || resp.status === 403) {
+    return new ApiError(err.code, ADMIN_KEY_HINT, resp.status);
+  }
+  return err;
+}
+
 export type AnswerHandlers = {
   onStatus?: (stage: string, detail: string) => void;
   onEngineDone?: (info: EngineDone) => void;
@@ -501,11 +542,11 @@ export async function updateLLMConfig(
 ): Promise<ActiveLLMConfig> {
   const resp = await fetch(`${API_BASE_URL}/v1/llm/config`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: adminHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(patch),
   });
   if (!resp.ok) {
-    throw await parseError(resp);
+    throw await parseAdminError(resp);
   }
   return resp.json();
 }
@@ -513,9 +554,10 @@ export async function updateLLMConfig(
 export async function resetLLMConfig(): Promise<ActiveLLMConfig> {
   const resp = await fetch(`${API_BASE_URL}/v1/llm/config/reset`, {
     method: "POST",
+    headers: adminHeaders(),
   });
   if (!resp.ok) {
-    throw await parseError(resp);
+    throw await parseAdminError(resp);
   }
   return resp.json();
 }
@@ -525,11 +567,11 @@ export async function testLLMConnection(
 ): Promise<LLMTestResult> {
   const resp = await fetch(`${API_BASE_URL}/v1/llm/test`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: adminHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(llm ? { llm } : {}),
   });
   if (!resp.ok) {
-    throw await parseError(resp);
+    throw await parseAdminError(resp);
   }
   return resp.json();
 }
@@ -542,11 +584,11 @@ export async function validateLLMKeys(opts?: {
 }): Promise<LLMValidateResponse> {
   const resp = await fetch(`${API_BASE_URL}/v1/llm/validate`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: adminHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify(opts ?? {}),
   });
   if (!resp.ok) {
-    throw await parseError(resp);
+    throw await parseAdminError(resp);
   }
   return resp.json();
 }
@@ -633,10 +675,10 @@ export async function generateBriefing(
 ): Promise<BriefingDetail> {
   const resp = await fetch(
     `${API_BASE_URL}/v1/briefings/${encodeURIComponent(channelId)}`,
-    { method: "POST", signal }
+    { method: "POST", headers: adminHeaders(), signal }
   );
   if (!resp.ok) {
-    throw await parseError(resp);
+    throw await parseAdminError(resp);
   }
   return resp.json();
 }
@@ -693,11 +735,11 @@ export async function updateCouncilEndpoints(
 ): Promise<{ council_endpoints: string[]; count: number }> {
   const resp = await fetch(`${API_BASE_URL}/v1/llm/council/endpoints`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: adminHeaders({ "Content-Type": "application/json" }),
     body: JSON.stringify({ endpoints }),
   });
   if (!resp.ok) {
-    throw await parseError(resp);
+    throw await parseAdminError(resp);
   }
   return resp.json();
 }
@@ -705,9 +747,12 @@ export async function updateCouncilEndpoints(
 export async function getDreamRSIState(
   signal?: AbortSignal
 ): Promise<Record<string, unknown>> {
-  const resp = await fetch(`${API_BASE_URL}/v1/llm/dream-rsi/state`, { signal });
+  const resp = await fetch(`${API_BASE_URL}/v1/llm/dream-rsi/state`, {
+    headers: adminHeaders(),
+    signal,
+  });
   if (!resp.ok) {
-    throw await parseError(resp);
+    throw await parseAdminError(resp);
   }
   return resp.json();
 }
@@ -715,9 +760,10 @@ export async function getDreamRSIState(
 export async function resetDreamRSIState(): Promise<Record<string, unknown>> {
   const resp = await fetch(`${API_BASE_URL}/v1/llm/dream-rsi/reset`, {
     method: "POST",
+    headers: adminHeaders(),
   });
   if (!resp.ok) {
-    throw await parseError(resp);
+    throw await parseAdminError(resp);
   }
   return resp.json();
 }
@@ -950,11 +996,11 @@ export async function triggerScan(
 ): Promise<BlogPostSummary[]> {
   const resp = await fetch(`${API_BASE_URL}/v1/digests/scan`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    headers: adminHeaders({ "Content-Type": "application/json", Accept: "application/json" }),
     body: JSON.stringify(topic ? { topic } : {}),
     signal,
   });
-  if (!resp.ok) throw await parseError(resp);
+  if (!resp.ok) throw await parseAdminError(resp);
   return (await resp.json()) as BlogPostSummary[];
 }
 

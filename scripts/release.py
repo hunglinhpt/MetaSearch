@@ -589,6 +589,51 @@ def verify_changelog(root: Path, version: str) -> tuple[bool, str]:
     return True, section
 
 
+def board_release_guard(root: Path, porcelain: str) -> None:
+    """Multi-agent board (coordination/README.md R9 + R5): `git add -A` below must not sweep
+    another agent's WIP into the release commit. Refuse when the releasing agent does not
+    hold the release lock, or when a changed path is reserved by another agent."""
+    board_path = root / "coordination" / "board.jsonl"
+    if not board_path.exists():
+        return
+    agent = os.environ.get("METASEARCH_AGENT", "").strip()
+    if not agent:
+        log(
+            "METASEARCH_AGENT is not set: cannot check the coordination board "
+            "(set it to your agent id; see coordination/README.md)",
+            level="ERROR",
+        )
+        sys.exit(1)
+    import importlib.util
+    import time as _time
+
+    spec = importlib.util.spec_from_file_location("board", root / "scripts" / "board.py")
+    if spec is None or spec.loader is None:
+        return
+    board = importlib.util.module_from_spec(spec)
+    sys.modules["board"] = board
+    spec.loader.exec_module(board)
+    st = board.read_state()
+    now = int(_time.time())
+    lock = st.rm_lock
+    if lock is None or lock.expires <= now or lock.agent != agent:
+        holder = f"`{lock.agent}`" if lock is not None and lock.expires > now else "nobody"
+        log(
+            f"R9: release lock is held by {holder}, not `{agent}` - "
+            "run `python scripts/board.py rm-lock --msg vX.Y.Z` first",
+            level="ERROR",
+        )
+        sys.exit(1)
+    paths = [line[3:].strip().strip('"') for line in porcelain.splitlines() if len(line) > 3]
+    paths = [p.split(" -> ")[-1] for p in paths]
+    clash = board.guard_conflicts(st, agent, paths, now)
+    if clash:
+        for path, r in clash:
+            log(f"R5: `{path}` is reserved by `{r.agent}` (task {r.task})", level="ERROR")
+        log("Refusing `git add -A` over another agent's work in progress.", level="ERROR")
+        sys.exit(1)
+
+
 def git_release(root: Path, version: str, *, push: bool = False, dry_run: bool = False) -> None:
     """Stage version changes, create release commit, and tag."""
     log(f"Packaging Git Release v{version}...", prefix=">>")
@@ -604,6 +649,7 @@ def git_release(root: Path, version: str, *, push: bool = False, dry_run: bool =
     )
     uncommitted = proc.stdout.strip()
     if uncommitted:
+        board_release_guard(root, uncommitted)
         log("Staging modified version files and clean tree...", prefix="->")
         if not dry_run:
             subprocess.run(["git", "add", "-A"], cwd=root, check=True)  # nosec B603, B607

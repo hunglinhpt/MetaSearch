@@ -25,7 +25,7 @@ from app.api.v1.digests import (
     BlogPostDetail,  # shared blog contract (Summary unused: POST returns full detail)
 )
 from app.config import get_settings
-from app.core.auth import require_admin
+from app.core.auth import require_admin_key
 from app.core.errors import ErrorCode, MetaSearchError
 from app.core.logging import get_logger
 from app.db.models import BlogPost as BlogPostModel
@@ -145,7 +145,7 @@ async def list_channels() -> dict[str, Any]:
 @router.post(
     "/briefings/{channel_id}",
     response_model=BlogPostDetail,
-    dependencies=[Depends(require_admin)],
+    dependencies=[Depends(require_admin_key)],  # docs/37 B2: spends LLM quota
 )
 async def generate_briefing(
     channel_id: str = Path(min_length=1, max_length=64),

@@ -465,6 +465,22 @@ async def authenticate_and_rate_limit(request: Request, *, cost: int | None = No
 
     settings = get_settings()
     if not settings.auth_enabled:
+        # docs/37 B2/B3: a caller that presents a VALID key is that key, even with auth
+        # off - so the Web UI holding an admin key reaches admin routes once
+        # DEV_ANON_ADMIN=false. An invalid/expired key is ignored (anonymous, as before)
+        # so integrated read-only clients that send an old key keep working.
+        # With auth off the key decides the ROLE only, not a rate limit: integrated
+        # callers that always sent their key (e.g. a "user" key with 120 rpm) were
+        # unlimited here before and must stay so; ANONYMOUS_RATE_LIMIT_RPM keeps
+        # applying to keyless callers (an unknown local process).
+        keyed = await _optional_key_context(request)
+        if keyed is not None:
+            current_api_key_id.set(keyed.key_id)
+            current_role.set(keyed.role)
+            current_auth_context.set(keyed)
+            if state is not None:
+                state.auth = keyed
+            return keyed
         # Anonymous callers get role "user" (SEC-03): admin endpoints require a
         # real key or DEV_ANON_ADMIN=true on a loopback bind.
         # Review F-01: ANONYMOUS_RATE_LIMIT_RPM > 0 puts the anonymous caller under the
@@ -504,6 +520,20 @@ async def authenticate_and_rate_limit(request: Request, *, cost: int | None = No
     return ctx
 
 
+async def _optional_key_context(request: Request) -> AuthContext | None:
+    """The key context for a presented Bearer key, or None (no key / invalid key)."""
+    raw_auth = request.headers.get("authorization", "").strip()
+    if not raw_auth:
+        return None
+    bearer = raw_auth[7:].strip() if raw_auth[:7].lower() == "bearer " else raw_auth
+    if not bearer:
+        return None
+    try:
+        return await authenticate(bearer)
+    except MetaSearchError:
+        return None
+
+
 async def require_api_key(request: Request) -> AuthContext:
     """FastAPI dependency: authenticate + rate limit when AUTH_ENABLED=true."""
     return await authenticate_and_rate_limit(request)
@@ -541,7 +571,12 @@ async def require_admin_key(request: Request) -> AuthContext:
     Unlike ``require_admin`` this ALWAYS demands a real, valid admin API key —
     ``AUTH_ENABLED=false`` and ``DEV_ANON_ADMIN=true`` do NOT grant access, so a
     keyless caller gets 401 (missing/invalid key) or 403 (non-admin key).
+
+    With AUTH_ENABLED=true this is ``require_admin`` (authentication + weighted rate
+    limit + admin role) - review P2-1: the strict path must not skip the rate limit.
     """
+    if get_settings().auth_enabled:
+        return await require_admin(request)
     raw_auth = request.headers.get("authorization", "").strip()
     bearer = raw_auth[7:].strip() if raw_auth[:7].lower() == "bearer " else raw_auth
     ctx = await authenticate(bearer)
