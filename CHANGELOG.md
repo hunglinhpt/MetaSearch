@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.8.1] - 2026-12-04 — vá 2 advisory phụ thuộc làm đỏ CI v4.8.0
+
+### Security
+- `lxml-html-clean` 0.4.6 → **0.4.7** (CVE-2026-141555; trafilatura dùng khi làm sạch HTML) — `pip-audit` của CI chặn.
+- Frontend: `next` 15.5.28 → **15.5.29** (GHSA-pc58-hwjq-p385 và 2 advisory khác), `dompurify` → **3.5.1** (bypass SAFE_FOR_TEMPLATES; mermaid dùng) — `npm audit` của CI chặn. Chỉ đổi lockfile, không đổi khoảng phiên bản.
+- Không đổi code. Advisory công bố sau khi v4.8.0 qua gate local nên tag v4.8.0 có CI đỏ (Release vẫn xanh).
+
 ## [4.8.0] - 2026-12-04 — bảo mật Lite trước khi nhận token LLM + cổng LLM của LBS + làm việc nhiều agent (docs/37)
 
 ### Security — **thay đổi hành vi** (docs/37 §1, bắt buộc trước khi Lite nhận bất kỳ token LLM nào)
