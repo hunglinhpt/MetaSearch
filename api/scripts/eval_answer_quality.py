@@ -11,6 +11,9 @@ heuristic, so two versions can be compared even when that heuristic changes:
   claim check did NOT flag (``unsupported_markers``) — checked against the real
   chunks the LLM read, not search snippets;
 - ``lack_info_rate``: answers that say the sources do not cover the question;
+- ``lack_info_rate_v2``: the same, ignoring the closing "Not covered" section the
+  prompt asks for (W7 MS-4) - compare v2 with v2 (``--summarize-only`` re-scores an
+  old run); ``not_covered_section_rate`` counts answers that carry that section;
 - ``wrong_language``: questions sent with lang=en answered in Vietnamese;
 - ``avg_cited_sources`` / ``avg_cited_domains``.
 
@@ -45,6 +48,30 @@ _LACK_INFO = re.compile(
     r"không (đề cập|cung cấp|nêu|có thông tin|tìm thấy)|chưa được đề cập|chưa (nêu|có))",
     re.IGNORECASE,
 )
+# W7 MS-4 (05/12): the answer prompt (prompts.py rule 6) asks for a closing
+# "Chưa được đề cập / Not covered" section when PART of the question is not covered.
+# Models that follow it (the LBS gateway did, 15/16 matches) were counted as "the
+# sources do not cover the question" - 0.64 instead of ~0.04. ``lack_info_rate_v2``
+# drops that closing section (a heading line in the last 80 % of the answer) before
+# matching; ``lack_info_rate`` stays byte-identical for comparison with older runs.
+_NOT_COVERED_HEADING = re.compile(
+    r"^[ \t>]*(?:#{1,6}[ \t]*|[-*+][ \t]+)?[*_]{0,2}[ \t]*"
+    r"(?:chưa được đề cập|not covered)\b.*$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_NOT_COVERED_MIN_POS = 0.2
+
+
+def strip_not_covered_section(text: str) -> str:
+    """The answer without its closing "Not covered" section (see ``lack_info_rate_v2``)."""
+    for m in _NOT_COVERED_HEADING.finditer(text):
+        if m.start() >= _NOT_COVERED_MIN_POS * len(text):
+            return text[: m.start()]
+    return text
+
+
+def lacks_info_v2(text: str) -> bool:
+    return bool(_LACK_INFO.search(strip_not_covered_section(text)))
 
 
 def _answered(row: dict) -> bool:
@@ -53,7 +80,7 @@ def _answered(row: dict) -> bool:
 
 def summarize(rows: list[dict]) -> dict:
     ok = [r for r in rows if _answered(r)]
-    n_used = n_flagged = lack = wrong_lang = 0
+    n_used = n_flagged = lack = lack_v2 = not_covered = wrong_lang = 0
     cites: list[int] = []
     domains: list[int] = []
     for r in ok:
@@ -65,6 +92,8 @@ def summarize(rows: list[dict]) -> dict:
         cites.append(len(used))
         domains.append(len({urlsplit(u).hostname for u in urls if u}))
         lack += 1 if _LACK_INFO.search(text) else 0
+        lack_v2 += 1 if lacks_info_v2(text) else 0
+        not_covered += 1 if strip_not_covered_section(text) != text else 0
         if r.get("lang") == "en" and len(_VI_LETTERS.findall(text)) > 15:
             wrong_lang += 1
     k = len(ok) or 1
@@ -74,6 +103,8 @@ def summarize(rows: list[dict]) -> dict:
         "statuses": dict(Counter(str(r.get("status")) for r in rows)),
         "marker_support": round(1 - n_flagged / n_used, 3) if n_used else None,
         "lack_info_rate": round(lack / k, 3) if ok else None,
+        "lack_info_rate_v2": round(lack_v2 / k, 3) if ok else None,
+        "not_covered_section_rate": round(not_covered / k, 3) if ok else None,
         "wrong_language": wrong_lang,
         "avg_cited_sources": round(sum(cites) / k, 2) if ok else None,
         "avg_cited_domains": round(sum(domains) / k, 2) if ok else None,

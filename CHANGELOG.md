@@ -1,5 +1,26 @@
 # Changelog
 
+## [4.8.4] - 2026-12-05 — cổng LLM của LBS làm primary: dự phòng đúng model, report không bị cắt, eval đo đúng (W7 MS-1..MS-5)
+
+Đầu vào: báo cáo đo tích hợp MetaSearch ↔ cổng LLM của LBS ngày 05/12 (`claude-opus-d49d4d19`, instance tách riêng :8061, không đo trên Lite :8000) — 6 vấn đề MS-1..MS-6.
+
+### Fixed (LLM gateway)
+- **MS-1 (P0) — dự phòng nhận model của primary**: `LLM_QUICK_MODEL`/`LLM_REPORT_MODEL` (vd. `lbs-quick`/`lbs-report`) được áp cho MỌI provider, nên khi cổng LBS lỗi, pollinations nhận `lbs-report` ⇒ 404 ⇒ dự phòng G1 chết. Nay model trong env chỉ thuộc provider chính (`resolve_llm_target`); ứng viên `LLM_FALLBACK_PROVIDER` trong combo luôn chạy model mặc định của preset của nó (pollinations: `openai`/`openai-fast`), không nhận model override của request/runtime (vốn đặt tên theo primary). Model tường minh trên override của chính provider đó vẫn thắng.
+- **MS-2 (P0) — research report bị cắt ở 30 s rồi dự phòng nhận prompt quá trần**:
+  (a) timeout theo tác vụ: preset `custom` có `report_timeout_s = 120` (env `CUSTOM_LLM_REPORT_TIMEOUT_S`, 0 = dùng `REQUEST_TIMEOUT_S`) — áp cho lời gọi `task="report"` của research, vẫn bị trần bởi ngân sách request;
+  (b) không bao giờ gửi cho ứng viên một prompt vượt `max_prompt_chars` đã biết của nó: `LLMGateway.stream(..., fit_to=)` dựng lại prompt theo trần của từng ứng viên (research: bớt nguồn từ cuối, giữ learning/conflict có id hợp lệ; answer: `_fit_prompt` sẵn có), không dựng được thì bỏ qua ứng viên đó (log `llm_candidate_skipped_prompt_cap`) — lỗi trả cho caller là lỗi thật của primary (timeout), không phải một 413 chắc chắn; chỉ khi KHÔNG ứng viên nào nhận được prompt mới trả 413 `payload_too_large` để caller tự thu nhỏ.
+
+### Eval
+- **MS-4 (P1) — `lack_info_rate` đếm nhầm mục "Chưa được đề cập / Not covered"**: prompt answer (rule 6) yêu cầu mục kết này khi MỘT PHẦN câu hỏi không có nguồn; cổng LBS làm đúng (15/16 câu khớp regex ở mục đó) nên bị tính là "nguồn không đủ" 0,64 thay vì ~0,04. `scripts/eval_answer_quality.py` thêm `lack_info_rate_v2` (bỏ mục kết — dòng tiêu đề ở sau 20 % đầu câu trả lời — trước khi khớp) và `not_covered_section_rate`; `lack_info_rate` giữ nguyên từng byte để so với các lần đo cũ. Baseline `*.lite_searxng.json` không chứa văn bản câu trả lời nên chưa chấm lại được v2 — cần một lượt đo mới.
+- **MS-5 (P2) — R1b bị 429**: `scripts/eval_research_live.py` gửi `Authorization: Bearer` từ env `METASEARCH_EVAL_API_KEY` (chỉ env, không bao giờ trong repo) và chờ `Retry-After` (≤ 60 s, tối đa 4 lần) khi submit bị 429 thay vì ghi case là thất bại.
+
+### Cấu hình local (không vào repo)
+- **MS-3 (P1)**: `api/.env.lbs` của Lite đặt `CUSTOM_LLM_ANSWER_BUDGET_S=30` (preset mặc định 20 s cắt câu trả lời dài của `lbs-report`).
+- **MS-6** (`LLM_ENDPOINT_POLICY=open` vs `trusted_only`) là quyết định của chủ — chưa đổi.
+
+### Tests
+- `tests/test_v484_lbs_fallback.py` (10 test: model của dự phòng theo tác vụ, G1 cổng 503 ⇒ trả lời qua pollinations với model `openai`, timeout report 120/env/0, refit theo trần, không gọi ứng viên không nhận được prompt, 413 chỉ khi mọi ứng viên quá trần) + test MS-4/MS-5 trong `test_v473_answer_quality_eval.py`, `test_v47_research_live.py`.
+
 ## [4.8.3] - 2026-12-05 — sentiment S1–S5 + E1 (docs/37 §3)
 
 ### Sentiment (`/v1/market/sentiment`) — 5 lỗi đo ngày 01/12 (docs/37 §3)

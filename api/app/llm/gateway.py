@@ -32,7 +32,7 @@ import re
 import time
 import weakref
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
@@ -265,6 +265,12 @@ def provider_prompt_limit(provider: str) -> int | None:
 def provider_answer_budget(provider: str) -> float | None:
     """docs/36 §22: /v1/answer budget a slow, non-streaming provider declares."""
     value = _preset_limit(provider, "answer_budget_s", "custom_llm_answer_budget_s")
+    return float(value) if value else None
+
+
+def provider_report_timeout(provider: str) -> float | None:
+    """W7 MS-2: per-call timeout a provider needs for ``task="report"`` (None = default)."""
+    value = _preset_limit(provider, "report_timeout_s", "custom_llm_report_timeout_s")
     return float(value) if value else None
 
 
@@ -544,6 +550,45 @@ class LLMGateway:
             combo = trusted
         return combo
 
+    @staticmethod
+    def _messages_for_candidate(
+        provider: str,
+        messages: list[dict[str, str]],
+        fit_to: Callable[[int], list[dict[str, str]] | None] | None,
+    ) -> list[dict[str, str]] | None:
+        """Messages to send ``provider``, or None when it cannot take this prompt (W7 MS-2).
+
+        Measured 05/12: a research report prompt sized for the primary gateway (60,000
+        chars) went to the pollinations fallback (16,000) - a certain 413 that also
+        cost the job. A prompt within the cap goes as is; a bigger one is rebuilt by
+        ``fit_to`` when the caller offers it, else the candidate is not called at all.
+        """
+        limit = provider_prompt_limit(provider)
+        if limit is None or prompt_chars(messages) <= limit:
+            return messages
+        refit: list[dict[str, str]] | None = None
+        if fit_to is not None:
+            try:
+                refit = fit_to(limit)
+            except Exception as exc:  # a broken refit must not break the call
+                logger.warning("llm_prompt_refit_failed", provider=provider, error=str(exc)[:120])
+        if refit and prompt_chars(refit) <= limit:
+            logger.info(
+                "llm_prompt_refit",
+                provider=provider,
+                prompt_chars=prompt_chars(messages),
+                refit_chars=prompt_chars(refit),
+                limit_chars=limit,
+            )
+            return refit
+        logger.warning(
+            "llm_candidate_skipped_prompt_cap",
+            provider=provider,
+            prompt_chars=prompt_chars(messages),
+            limit_chars=limit,
+        )
+        return None
+
     async def stream(
         self,
         messages: list[dict[str, str]],
@@ -552,8 +597,14 @@ class LLMGateway:
         max_tokens: int | None = None,
         temperature: float | None = None,
         task: str = "answer",
+        fit_to: Callable[[int], list[dict[str, str]] | None] | None = None,
     ) -> AsyncIterator[StreamDelta]:
         """Stream answer deltas with classified errors and a bounded attempt budget.
+
+        W7 MS-2: a candidate whose known prompt cap (``provider_prompt_limit``) is below
+        the prompt is never sent a certain 413. ``fit_to(limit)`` - when the caller can
+        rebuild its prompt for a smaller cap (fewer sources) - supplies the messages for
+        that candidate; otherwise the candidate is skipped without consuming an attempt.
 
         REL-10: every upstream call consumes one attempt from
         ``llm_max_attempts`` (default 3), regardless of how many fallback
@@ -612,6 +663,16 @@ class LLMGateway:
                 continue
             seen_pairs.add(pair)
 
+            cand_messages = self._messages_for_candidate(cand_target.provider, messages, fit_to)
+            if cand_messages is None:
+                if last_error is None:
+                    last_error = LLMStatusError(
+                        cand_target.provider,
+                        413,
+                        limit_chars=provider_prompt_limit(cand_target.provider),
+                    )
+                continue
+
             attempts += 1
             provider = cand_target.provider
             started = time.perf_counter()
@@ -640,7 +701,12 @@ class LLMGateway:
                     continue
             try:
                 async for delta in self._stream_once(
-                    cand_target, messages, cand_model, max_tokens=max_tok, temperature=temp
+                    cand_target,
+                    cand_messages,
+                    cand_model,
+                    max_tokens=max_tok,
+                    temperature=temp,
+                    task=task,
                 ):
                     if delta.text:
                         emitted_any = True
@@ -664,7 +730,7 @@ class LLMGateway:
                     # docs/36 A0: the provider is fine; this prompt is too big for it.
                     breaker.record(Outcome.LOCAL_OVERLOAD)
                     LLM_REQUESTS.labels(provider=provider, outcome="payload_too_large").inc()
-                    sent = prompt_chars(messages)
+                    sent = prompt_chars(cand_messages)
                     learned = exc.limit_chars or max(1000, int(sent * 0.6))
                     if learned < sent:
                         _learned_prompt_limits[provider] = min(
@@ -808,6 +874,7 @@ class LLMGateway:
         *,
         max_tokens: int,
         temperature: float,
+        task: str = "answer",
     ) -> AsyncIterator[StreamDelta]:
         if not target.base_url:
             raise LLMError(f"Base URL is not configured for LLM provider '{target.provider}'")
@@ -824,6 +891,10 @@ class LLMGateway:
         client = self._client or get_http_client("llm")
         cancelled = False  # FIX1: tracks client disconnect for breaker
         timeout_s = self._settings.request_timeout_s
+        if task == "report":
+            # W7 MS-2: a research report through a thinking gateway takes 60-100 s; the
+            # 30 s default turned every such call into a timeout + fallback.
+            timeout_s = provider_report_timeout(target.provider) or timeout_s
         from app.core.budget import get_current_budget
 
         budget = get_current_budget()

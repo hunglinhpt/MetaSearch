@@ -13,6 +13,13 @@ Run against a SEPARATE instance (never the Lite deployment on :8000 — it write
 research jobs into the integration DB):
 
     python scripts/eval_research_live.py --base-url http://127.0.0.1:8011 --limit 20
+
+Rate limit (W7 MS-5): polling a 60 s job every 5 s costs ~12 requests, so an anonymous
+caller hits ``ANONYMOUS_RATE_LIMIT_RPM`` (30 in ``.env.lbs``) by the second case. Put an
+API key of the measured instance in ``METASEARCH_EVAL_API_KEY`` (environment only, never
+in the repo) - a keyed caller is not rate-limited when auth is off - or start the
+measured instance with a high ``ANONYMOUS_RATE_LIMIT_RPM``. A 429 on submit is waited
+out (``Retry-After``, bounded) instead of being recorded as a failed case.
 """
 
 from __future__ import annotations
@@ -20,6 +27,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 import time
 from contextlib import suppress
@@ -82,16 +90,47 @@ def score_case(case: dict, job: dict, elapsed_s: float) -> dict:
     }
 
 
+API_KEY_ENV = "METASEARCH_EVAL_API_KEY"
+_SUBMIT_TRIES = 4
+_MAX_RETRY_AFTER_S = 60.0
+
+
+def auth_headers(env: dict[str, str] | None = None) -> dict[str, str]:
+    """Bearer header from ``METASEARCH_EVAL_API_KEY`` (W7 MS-5); empty when unset."""
+    key = ((env if env is not None else os.environ).get(API_KEY_ENV) or "").strip()
+    return {"Authorization": f"Bearer {key}"} if key else {}
+
+
+def retry_after_s(resp: httpx.Response) -> float:
+    try:
+        value = float(resp.headers.get("retry-after") or 5.0)
+    except ValueError:
+        value = 5.0
+    return max(1.0, min(_MAX_RETRY_AFTER_S, value))
+
+
+async def _submit(client: httpx.AsyncClient, base: str, case: dict) -> httpx.Response:
+    """POST /v1/research; a 429 is waited out (bounded) - it says nothing about the case."""
+    resp: httpx.Response | None = None
+    for attempt in range(_SUBMIT_TRIES):
+        resp = await client.post(
+            f"{base}/v1/research",
+            json={"query": case["query"], "lang": case.get("lang"), "breadth": 2, "depth": 1},
+            timeout=30,
+        )
+        if resp.status_code != 429 or attempt == _SUBMIT_TRIES - 1:
+            break
+        await asyncio.sleep(retry_after_s(resp))
+    assert resp is not None
+    return resp
+
+
 async def run_case(
     client: httpx.AsyncClient, base: str, case: dict, *, timeout_s: float, poll_s: float
 ) -> dict:
     started = time.perf_counter()
     try:
-        r = await client.post(
-            f"{base}/v1/research",
-            json={"query": case["query"], "lang": case.get("lang"), "breadth": 2, "depth": 1},
-            timeout=30,
-        )
+        r = await _submit(client, base, case)
         r.raise_for_status()
         rid = r.json()["research_id"]
     except Exception as exc:
@@ -141,7 +180,7 @@ async def main() -> int:
     cases = data["cases"][: args.limit] if args.limit else data["cases"]
     thresholds = data.get("thresholds", {})
     rows: list[dict] = []
-    async with httpx.AsyncClient() as client:
+    async with httpx.AsyncClient(headers=auth_headers()) as client:
         for case in cases:  # sequential: research is LLM-bound
             row = await run_case(
                 client, args.base_url, case, timeout_s=args.timeout_s, poll_s=args.poll_s

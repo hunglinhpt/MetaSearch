@@ -134,6 +134,9 @@ class LLMProviderPreset:
     # stream (the whole reply is the "first token"); None = the route default (12 s).
     # A request's own timeout_ms always wins.
     answer_budget_s: float | None = None
+    # W7 MS-2: per-call timeout (seconds) for long ``task="report"`` calls (research
+    # reports); None = REQUEST_TIMEOUT_S. A request budget, when set, still caps it.
+    report_timeout_s: float | None = None
 
 
 LLM_PROVIDER_PRESETS: dict[str, LLMProviderPreset] = {
@@ -550,6 +553,9 @@ LLM_PROVIDER_PRESETS: dict[str, LLMProviderPreset] = {
         max_prompt_chars=60_000,
         max_inflight=3,
         answer_budget_s=20.0,
+        # W7 MS-2 (measured 05/12): research reports via lbs-report averaged 59.6 s, max
+        # 97.9 s - the 30 s REQUEST_TIMEOUT_S cut 5/14. CUSTOM_LLM_REPORT_TIMEOUT_S.
+        report_timeout_s=120.0,
         recommended_models=[
             "gpt-4o-mini",
             "gpt-4o",
@@ -974,20 +980,29 @@ def resolve_llm_target(
     stock_quick = "gpt-4o-mini"
     stock_report = "gpt-4o"
 
+    # LLM_QUICK_MODEL / LLM_REPORT_MODEL name models of the configured provider
+    # (settings.llm_provider) only. A different provider - the fallback candidate, a
+    # LLM_FALLBACK_CHAIN hop, a runtime provider switch without a model - gets its own
+    # preset defaults: "lbs-report" sent to pollinations is a certain 404 (W7 MS-1).
+    env_models_apply = provider == settings.llm_provider
     if eff_override.model:
         quick_model = eff_override.model
         report_model = eff_override.model
     else:
         if eff_override.quick_model:
             quick_model = eff_override.quick_model
-        elif provider != "openai" and settings.llm_quick_model == stock_quick:
+        elif not env_models_apply or (
+            provider != "openai" and settings.llm_quick_model == stock_quick
+        ):
             quick_model = preset.default_quick_model
         else:
             quick_model = settings.llm_quick_model or preset.default_quick_model
 
         if eff_override.report_model:
             report_model = eff_override.report_model
-        elif provider != "openai" and settings.llm_report_model == stock_report:
+        elif not env_models_apply or (
+            provider != "openai" and settings.llm_report_model == stock_report
+        ):
             report_model = preset.default_report_model
         else:
             report_model = settings.llm_report_model or preset.default_report_model

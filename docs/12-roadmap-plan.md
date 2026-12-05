@@ -259,6 +259,7 @@ Nhận việc theo docs/36 §14: thêm dòng `- [ ] <ID> — <người nhận> �
 - [x] v4.7.4 (2026-11-29, docs/36 §23): watchdog Lite trên Windows nhận lại server khi mất file PID
 - [x] v4.8.0 (2026-12-04, docs/37 §1–§2): B1–B4 bảo mật Lite + G2/G3 cổng LLM custom + board nhiều agent; còn G1/G4 (chờ LBS-GW)
 - [x] v4.8.3 (2026-12-05, docs/37 §3): Sentiment S1–S5 + E1 xong (v4.8.3). Còn nợ: đo S3 trong phiên giao dịch thật (thứ Hai 07/12 09:15–14:30 ICT) — đã có test trên payload chụp trong phiên với đồng hồ ghim.
+- [x] v4.8.4 (2026-12-05, docs/37 §6 W7): cổng LBS làm primary — MS-1 model dự phòng, MS-2 timeout report 120 s + refit prompt theo trần ứng viên, MS-3 budget 30 s (local), MS-4 `lack_info_rate_v2`, MS-5 khoá eval. Còn: MS-6 (quyết định chủ), LBS đo lại G1/R1b/G4.
 - [ ] R1b chạy đủ 20 câu research live (harness sẵn, cần LLM có key)
 - [ ] W3 Dữ liệu tài chính đa nguồn thật: M-F1 (hiện 1 nguồn, 6/16 trường), M-F2 (peer theo ngành), M-F4
 - [ ] W4 Bảo trì & UI: M-F3, R3, U1, U2, K1, I1

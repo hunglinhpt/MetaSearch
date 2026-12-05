@@ -1977,9 +1977,22 @@ class AnswerPipeline:
                         ]
                     },
                 )
+
+            def _refit_answer(limit: int) -> list[dict[str, str]] | None:
+                # W7 MS-1/MS-2: the prompt is sized for the primary provider; a fallback
+                # with a smaller cap (pollinations 16,000 when the LBS gateway is down)
+                # gets the top-ranked prefix of the sources - [n] numbering unchanged.
+                return _fit_prompt(included, _messages_for, limit)[1]
+
+            # The gateway is injectable (deps); only the real one takes the refit hook.
+            answer_kwargs: dict[str, Any] = (
+                {"fit_to": _refit_answer} if isinstance(gateway, LLMGateway) else {}
+            )
             for shrink_attempt in range(2):
                 try:
-                    async for delta in purposed("answer", gateway.stream(messages, model=model)):
+                    async for delta in purposed(
+                        "answer", gateway.stream(messages, model=model, **answer_kwargs)
+                    ):
                         if delta.text:
                             text_parts.append(delta.text)
                             yield ("token", {"t": delta.text})

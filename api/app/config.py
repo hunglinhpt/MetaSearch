@@ -138,6 +138,9 @@ class Settings(BaseSettings):
     custom_llm_max_inflight: int | None = Field(default=None, ge=0, le=64)
     custom_llm_answer_budget_s: float | None = Field(default=None, ge=0, le=120)
     custom_llm_max_prompt_chars: int | None = Field(default=None, ge=0, le=2_000_000)
+    # W7 MS-2: per-call timeout of task="report" calls (research reports) on the custom
+    # gateway; None = preset (120 s), 0 = REQUEST_TIMEOUT_S.
+    custom_llm_report_timeout_s: float | None = Field(default=None, ge=0, le=600)
     # BYO (Bring-Your-Own) LLM Configuration & Security Guards
     llm_byo_enabled: bool = False
     llm_byo_allowed_hosts: str = ""

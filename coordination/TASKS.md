@@ -44,6 +44,12 @@
 **G1 · Cấu hình `.env.lbs` dùng cổng LBS, pollinations dự phòng (Dep: B1, B2, B3, LBS-GW)**
 - Nghiệm thu docs/37 §2.2 G1. Sao lưu `.env.lbs.bak-<ngày>` trước khi sửa; token KHÔNG ghi vào repo / board / log.
 
+**W7-P0 · MS-1 mô hình của provider chính rò sang dự phòng + MS-2 research hết giờ 30 s rồi dự phòng 413 (Dep: —)**
+- Nguồn: báo cáo đo W7 05/12 của `claude-opus-d49d4d19` (phía LBS, `docs/metasearch_van_de_tich_hop_w7_2026-12-05.md`). Nghiệm thu: tắt LBS ⇒ `/v1/answer` 200 qua pollinations; không lượt nào gửi prompt vượt `max_prompt_chars` của provider dự phòng; trần thời gian report riêng cho `custom`.
+
+**W7-P1 · MS-3 ngân sách answer 20 s, MS-4 `lack_info_rate_v2`, MS-5 bộ đo R1b gửi khoá (Dep: —)**
+- MS-6 (`LLM_ENDPOINT_POLICY`) là quyết định của chủ repo, không thuộc thẻ này.
+
 **G4 · Đo lại chất lượng qua cổng: eval_answer_quality 29 câu + R1b research live 20 câu (Dep: G1, G2, G3)**
 - Instance tách riêng; so `api/evals/baselines/eval_answer_quality.lite_searxng.json`.
 

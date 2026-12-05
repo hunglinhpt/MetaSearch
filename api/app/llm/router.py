@@ -248,21 +248,11 @@ class LLMInferenceRouter:
                     self._settings,
                     request_override=LLMOverride(provider=target.fallback_provider),  # type: ignore[arg-type]
                 )
+                # A request/runtime ``model`` names a model of the PRIMARY provider; the
+                # fallback provider runs its own preset model (W7 MS-1: "lbs-report" sent
+                # to pollinations is a certain 404).
                 candidates.append(
-                    (
-                        fb_target,
-                        _effective_model_for_target(
-                            None,
-                            fb_target,
-                            task=task,
-                            request_model_override=(
-                                request_override.model if request_override else None
-                            ),
-                            runtime_model_override=(
-                                runtime_override.model if runtime_override else None
-                            ),
-                        ),
-                    )
+                    (fb_target, _effective_model_for_target(None, fb_target, task=task))
                 )
                 seen_providers.add(fb_target.provider)
             except Exception as exc:

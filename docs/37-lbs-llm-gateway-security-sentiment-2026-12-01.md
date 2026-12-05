@@ -116,3 +116,15 @@ Cách đo: `scripts/eval_sentiment_live.py capture` chụp đúng đầu vào c�
 - **S3, đo live 5 mã (thứ Bảy 01:18 ICT, ngoài phiên)**: `foreign_*` khác null **5/5** (trước null) — ví dụ HQC `foreign_net_val_5d_bil = −0,018`, VNM `+197,4` tỷ; `matched_price` + `trading_date = 2026-12-04` 5/5; `active_*` null kèm `off_session`; room ngoại còn lại 3/5 (SSI, HPG `no_data`: iBoard trả `listedShare = 0`). **Chưa đo được**: `active_*` trong phiên thật (thị trường đóng) — chỉ có test trên payload chụp trong phiên với đồng hồ ghim.
 - Lỗi tự bắt được khi viết test trên payload thật (đã sửa, có test): nhánh tự doanh trộn khối lượng `KLcp*` vào phép trừ tiền; làm tròn 3 chữ số sụp giá trị nhỏ thành `-0.0`; tổng "5 ngày" đếm theo số giá trị thay vì số dòng; HTTP 200 thân không đọc được bị ghi `no_data`; mã không tồn tại trên SSI (`data: null`) bị ghi `parse_error`; `allowed_symbols` của tagger là bộ lọc nên hệ số ×0,15 chưa từng được áp dụng; "VIX Index | CBOE Volatility" bị gán cho VIX (HOSE); trường null khi nguồn khoẻ lại mang `missing_reason = "ok"`.
 - Lưu ý phép đo: hit không nhắc mã/tên/alias đã bị `is_entity_collision` loại từ trước (NAV: 58 truy xuất → 2 còn lại). "Tỉ lệ hit không nhắc mã" phải tính bằng chính hàm đó — một phép đo ban đầu của tôi dùng tagger (chỉ biết mã Việt Nam) cho ra 67 % sai.
+
+### W7 — cổng LBS làm primary, MS-1..MS-5 — v4.8.4 (2026-12-05, `claude-opus-cdb51eb6`; đầu vào: đo của `claude-opus-d49d4d19` trên :8061)
+| Vấn đề | Nguyên nhân | Sửa | Kiểm |
+|---|---|---|---|
+| MS-1 dự phòng 404 | `LLM_*_MODEL` áp cho mọi provider ⇒ pollinations nhận `lbs-report` | model env chỉ cho provider chính; ứng viên dự phòng dùng model mặc định của preset nó | test G1: cổng 503 ⇒ trả lời qua pollinations, model `openai` |
+| MS-2 report bị cắt 30 s, dự phòng 413 | 1 timeout cho mọi tác vụ; prompt report ~40k ký tự gửi nguyên cho pollinations (trần 16k) | `report_timeout_s` (custom 120 s); `stream(fit_to=)` refit theo trần từng ứng viên hoặc bỏ qua | test: read timeout 120/30; refit ≤ 16k; không gọi ứng viên không nhận được prompt |
+| MS-3 answer bị cắt 20 s | ngân sách preset custom | `.env.lbs` `CUSTOM_LLM_ANSWER_BUDGET_S=30` | cấu hình local |
+| MS-4 lack_info 0,64 | regex đếm mục kết "Chưa được đề cập" mà prompt yêu cầu | `lack_info_rate_v2` + `not_covered_section_rate`; v1 giữ nguyên | test; baseline chưa chấm lại được (không lưu văn bản) |
+| MS-5 R1b 429 | caller ẩn danh 30 rpm | Bearer từ `METASEARCH_EVAL_API_KEY`, chờ `Retry-After` | test |
+| MS-6 policy `open` | — | **chủ quyết**: thêm pollinations vào danh sách tin cậy, hoặc bỏ dự phòng pollinations + `trusted_only` | — |
+
+Chưa đo sau sửa: LBS chạy lại G1 (tắt cổng ⇒ dự phòng), R1b 20 câu (có khoá eval), G4 answer với cả `lack_info_rate` và `lack_info_rate_v2`.

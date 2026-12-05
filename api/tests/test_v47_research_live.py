@@ -68,3 +68,37 @@ def test_strict_hit_requires_topic():
     assert strict_hit_at_k(on, ["vnexpress.net"], q) == 1.0
     assert topical_match("gia vang hom nay", "Giá vàng hôm nay tăng")  # unaccented folds
     assert not topical_match("", "anything")
+
+
+# --- W7 MS-5: the eval must not trip the instance's anonymous rate limit ----------------
+
+
+def test_api_key_comes_from_the_environment_only():
+    assert erl.auth_headers({}) == {}
+    assert erl.auth_headers({erl.API_KEY_ENV: "  "}) == {}
+    assert erl.auth_headers({erl.API_KEY_ENV: "msk_test_123"}) == {
+        "Authorization": "Bearer msk_test_123"
+    }
+
+
+async def test_submit_waits_out_a_429(monkeypatch):
+    import httpx
+
+    calls: list[int] = []
+    sleeps: list[float] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        if len(calls) < 3:
+            return httpx.Response(429, headers={"retry-after": "2"}, json={})
+        return httpx.Response(202, json={"research_id": "r1"})
+
+    async def fake_sleep(s: float) -> None:
+        sleeps.append(s)
+
+    monkeypatch.setattr(erl.asyncio, "sleep", fake_sleep)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        resp = await erl._submit(client, "http://eval", {"query": "q", "lang": "en"})
+    assert resp.status_code == 202 and len(calls) == 3
+    assert sleeps == [2.0, 2.0]
+    assert erl.retry_after_s(httpx.Response(429, headers={"retry-after": "999"})) == 60.0

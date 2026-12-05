@@ -35,7 +35,7 @@ from app.core.offload import run_cpu
 from app.extraction.chunker import Chunk, chunk_markdown
 from app.extraction.scraper import PageContent, Scraper
 from app.llm.citations import check_claims, split_sentences, validate_citations
-from app.llm.gateway import LLMError, LLMGateway, Usage, purposed, with_purpose
+from app.llm.gateway import LLMError, LLMGateway, Usage, prompt_chars, purposed, with_purpose
 from app.llm.prompts import SYSTEM_PROMPT, _random_delimiter, flag_injection
 from app.llm.providers import LLMOverride
 from app.orchestration import persist
@@ -1290,12 +1290,48 @@ class ResearchPipeline:
                         conflicts=remapped_conflicts,
                     )
                     report_truncated = False
+
+                    def _refit_report(limit: int) -> list[dict[str, str]] | None:
+                        # W7 MS-2: a fallback provider with a smaller prompt cap gets the
+                        # top-ranked prefix of the sources (numbering stays valid) and the
+                        # learnings/conflicts that cite only kept sources.
+                        budget = int(limit * 0.95)
+                        for keep in range(len(included) - 1, 0, -1):
+                            kept_learnings = [
+                                lr for lr in remapped_learnings if lr.citation_id <= keep
+                            ]
+                            kept_conflicts = [
+                                c
+                                for c in remapped_conflicts
+                                if (c.get("citation_a") or 0) <= keep
+                                and (c.get("citation_b") or 0) <= keep
+                            ]
+                            candidate = _report_messages(
+                                question,
+                                kept_learnings,
+                                _render_pack(included[:keep]),
+                                harness=harness,
+                                outline=outline_data,
+                                conflicts=kept_conflicts,
+                            )
+                            if prompt_chars(candidate) <= budget:
+                                return candidate
+                        return None
+
+                    # The gateway is injectable (deps); only the real one takes the
+                    # report task (long per-call timeout) and the prompt refit hook.
+                    report_kwargs: dict[str, Any] = (
+                        {"task": "report", "fit_to": _refit_report}
+                        if isinstance(gateway, LLMGateway)
+                        else {}
+                    )
                     async for delta in purposed(
                         "research",
                         gateway.stream(
                             messages,
                             model=report_model,
                             max_tokens=self.settings.research_report_max_tokens,
+                            **report_kwargs,
                         ),
                     ):
                         if delta.text:

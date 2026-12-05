@@ -67,3 +67,47 @@ def test_lack_info_wrong_language_and_failures():
 def test_empty_run_has_no_rates():
     s = eaq.summarize([_row(None, status=504)])
     assert s["answered"] == 0 and s["marker_support"] is None and s["lack_info_rate"] is None
+
+
+# --- W7 MS-4: the closing "Not covered" section the prompt asks for --------------------
+
+_FULL_WITH_SECTION = (
+    "Logical replication streams row changes per table [1], unlike physical replication "
+    "which ships WAL blocks [2]. Subscribers can be a different major version [1].\n\n"
+    "| | logical | physical |\n|---|---|---|\n| unit | row | block |\n\n"
+    "Setup uses publications and subscriptions on PostgreSQL 10 and later [3].\n\n"
+    "**Chưa được đề cập / Not covered**\n- Benchmarks of replication lag are not covered."
+)
+
+
+def test_lack_info_v2_ignores_the_closing_not_covered_section():
+    assert eaq._LACK_INFO.search(_FULL_WITH_SECTION)  # v1 counts it (kept for history)
+    assert not eaq.lacks_info_v2(_FULL_WITH_SECTION)
+    summary = eaq.summarize([_row(_FULL_WITH_SECTION)])
+    assert summary["lack_info_rate"] == 1.0
+    assert summary["lack_info_rate_v2"] == 0.0
+    assert summary["not_covered_section_rate"] == 1.0
+
+
+def test_lack_info_v2_still_counts_a_real_not_found_answer():
+    opening = "The provided material does not mention the Mastra framework at all."
+    assert eaq.lacks_info_v2(opening)
+    # a "Not covered" heading at the very top is the whole answer, not a closing section
+    top = "## Not covered\nThe sources could not find anything on Mastra."
+    assert eaq.strip_not_covered_section(top) == top
+    assert eaq.lacks_info_v2(top)
+
+
+def test_not_covered_heading_variants():
+    body = "x" * 200 + "\n"
+    for heading in (
+        "## Chưa được đề cập / Not covered",
+        "### Not covered",
+        "- **Not covered**",
+        "**Chưa được đề cập**",
+        "> Not covered:",
+    ):
+        assert eaq.strip_not_covered_section(body + heading + "\n- y") == body, heading
+    # the phrase inside a sentence is not a section heading
+    inline = body + "This topic is not covered by any source [1]."
+    assert eaq.strip_not_covered_section(inline) == inline
