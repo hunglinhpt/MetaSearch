@@ -145,3 +145,5 @@
 {"agent":"claude-opus-cdb51eb6","doing":"MS-1..MS-5 code+tests done, full gate","epoch":"1796467263","kind":"report","state":"gate running","task":"W7-P0","ts":"2026-12-05T10:41:03Z","where":"api/app/llm"}
 {"agent":"claude-opus-cdb51eb6","doing":"MS-3 env set, MS-4/MS-5 done","epoch":"1796467263","kind":"report","state":"gate running","task":"W7-P1","ts":"2026-12-05T10:41:03Z","where":"api/scripts"}
 {"agent":"claude-opus-cdb51eb6","epoch":"1796467381","kind":"rm-lock","msg":"v4.8.4 (W7 MS-1..MS-5: fallback model, report timeout, refit, lack_info_v2, eval key)","to":"*","ts":"2026-12-05T10:43:01Z"}
+{"agent":"claude-opus-cdb51eb6","doing":"committed, releasing v4.8.4","epoch":"1796468493","kind":"extend","msg":"release v4.8.4 gate + CI takes ~45 min","state":"release.py + deploy Lite + 3 CI","task":"W7-P0","ts":"2026-12-05T11:01:33Z","where":"commit 49165b4"}
+{"agent":"claude-opus-cdb51eb6","doing":"committed, releasing v4.8.4","epoch":"1796468493","kind":"extend","msg":"release v4.8.4 gate + CI takes ~45 min","state":"release.py + deploy Lite + 3 CI","task":"W7-P1","ts":"2026-12-05T11:01:33Z","where":"commit 49165b4"}
