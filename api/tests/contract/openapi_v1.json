@@ -6097,6 +6097,9 @@
             ],
             "title": "Analyst Consensus"
           },
+          "attribution_audit": {
+            "$ref": "#/components/schemas/SentimentAttributionAuditOut"
+          },
           "benchmark_standards": {
             "$ref": "#/components/schemas/SentimentBenchmarkStandardsOut"
           },
@@ -7653,6 +7656,38 @@
         "title": "SearchResponse",
         "type": "object"
       },
+      "SentimentAttributionAuditOut": {
+        "description": "docs/37 S2 + finding E1 (x-since 4.8.3, additive): what was kept out of the text\nscore and why. ``factual_news_hits`` is the set the text score is computed on;\n``driver_hits_headline_names_target`` is the set top drivers are drawn from.",
+        "properties": {
+          "driver_hits_headline_names_target": {
+            "default": 0,
+            "title": "Driver Hits Headline Names Target",
+            "type": "integer"
+          },
+          "factual_news_hits": {
+            "default": 0,
+            "title": "Factual News Hits",
+            "type": "integer"
+          },
+          "hits_headline_about_other_tickers": {
+            "default": 0,
+            "title": "Hits Headline About Other Tickers",
+            "type": "integer"
+          },
+          "hits_headline_without_ticker": {
+            "default": 0,
+            "title": "Hits Headline Without Ticker",
+            "type": "integer"
+          },
+          "reference_pages_excluded": {
+            "default": 0,
+            "title": "Reference Pages Excluded",
+            "type": "integer"
+          }
+        },
+        "title": "SentimentAttributionAuditOut",
+        "type": "object"
+      },
       "SentimentBenchmarkStandardsOut": {
         "properties": {
           "buzz_velocity": {
@@ -7972,6 +8007,13 @@
           },
           "confidence": {
             "title": "Confidence",
+            "type": "number"
+          },
+          "evidence_strength": {
+            "default": 0.0,
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Evidence Strength",
             "type": "number"
           },
           "institutional_vs_retail_spread": {

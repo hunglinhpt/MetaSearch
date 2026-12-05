@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
+  flowsHaveMeasuredValue,
   marketSentiment,
   safeHref,
   type MarketSentimentResponse,
@@ -94,6 +95,9 @@ export default function SentimentPanel({ initialTicker = "" }: { initialTicker?:
   const proxies = bs?.quantitative_telemetry?.market_proxies;
   const fa = bs?.quantitative_telemetry?.fundamentals;
   const flows = data?.institutional_flows;
+  // docs/37 S3: the flows object is always present for a Vietnamese ticker (it explains why
+  // a field is null) - the box is only drawn when something was actually measured.
+  const hasFlows = flowsHaveMeasuredValue(flows);
   const breadth = data?.market_breadth;
   const analyst = data?.analyst_consensus;
   const histS = data?.historical_s_score;
@@ -230,9 +234,9 @@ export default function SentimentPanel({ initialTicker = "" }: { initialTicker?:
             </div>
           )}
 
-          {(flows || breadth || analyst || corpEvents) && (
+          {(hasFlows || breadth || analyst || corpEvents) && (
             <div className="network-grid" style={{ marginTop: "0.75rem" }}>
-              {flows && (
+              {flows && hasFlows && (
                 <div className="metric-box">
                   <strong>💸 Dòng tiền Tổ chức &amp; Sổ lệnh</strong>
                   <span className="muted small">

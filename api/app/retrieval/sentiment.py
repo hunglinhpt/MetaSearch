@@ -32,6 +32,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
+from app.core.logging import get_logger
 from app.llm.gateway import with_purpose
 from app.retrieval.adapters.google_news import resolve_publisher_url
 from app.retrieval.aliases import resolve_alias_tickers
@@ -45,6 +46,7 @@ from app.retrieval.sentiment_quant import (
     compute_source_diversity_entropy,
     compute_tetlock_pessimism_ratio,
     compute_tfidf_idf_map,
+    flows_have_data,
 )
 from app.retrieval.simhash import is_near_duplicate, simhash64
 from app.retrieval.vn_tickers import get_vn_ticker_symbols, load_vn_tickers
@@ -86,6 +88,8 @@ ContrarianSignal = Literal[
 BuzzVelocity = Literal["VIRAL_SURGE", "ELEVATED", "NORMAL", "DORMANT"]
 InsiderSignal = Literal["NET_BUYING", "NET_SELLING", "MIXED", "NONE"]
 PillarStatus = Literal["BULLISH", "BEARISH", "NEUTRAL", "WARNING", "INSUFFICIENT_DATA"]
+
+logger = get_logger(__name__)
 
 TIER_WEIGHTS: dict[TierCode, float] = {
     "TIER_1": 1.00,
@@ -170,6 +174,28 @@ _TICKER_COLLISION_RULES: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
             "medicare",
         ),
         ("chứng khoán ssi", "ssi securities", "ssi research", "nguyễn duy hưng", "hose:ssi"),
+    ),
+    # docs/37 S2: VIX (HOSE, VIX Securities) versus the CBOE volatility index. The news-wire
+    # tagger has no rule for it ("VIX Index | CBOE Volatility (indexcboe: vix)" was tagged as
+    # the Vietnamese broker and listed among its drivers).
+    "VIX": (
+        (
+            "cboe",
+            "volatility index",
+            "vix index",
+            "indexcboe",
+            "fear gauge",
+            "vix futures",
+            "chỉ số sợ hãi",
+            "chỉ số biến động",
+        ),
+        (
+            "chứng khoán vix",
+            "vix securities",
+            "hose:vix",
+            "cổ phiếu vix",
+            "mã vix",
+        ),
     ),
     "FPT": (
         (
@@ -526,6 +552,37 @@ _VI_BEARISH_LEXICON: tuple[tuple[str, float, str], ...] = (
     ("áp lực bán ròng", -0.35, "áp lực bán ròng"),
     ("áp lực bán gia tăng", -0.35, "áp lực bán gia tăng"),
     ("gánh nặng nợ", -0.35, "gánh nặng nợ"),
+    # docs/37 S1: material adverse events that were missing from the dictionary. Measured
+    # 01/12: "Địa ốc Hoàng Quân (HQC) bị xiết nợ 26 thửa đất và một dự án" scored
+    # POSITIVE (+0.20 from the generic "tăng trưởng" fallback) because no negative phrase
+    # matched at all. Longer collocations keep winning through the longest-match rule.
+    ("mất khả năng thanh toán", -0.60, "mất khả năng thanh toán"),
+    ("xiết nợ", -0.50, "xiết nợ"),
+    ("siết nợ", -0.50, "xiết nợ"),
+    ("phát mại", -0.50, "phát mại tài sản"),
+    ("kê biên", -0.50, "kê biên tài sản"),
+    ("thu giữ tài sản", -0.50, "thu giữ tài sản"),
+    ("thu giữ", -0.45, "thu giữ tài sản"),
+    ("xử lý tài sản đảm bảo", -0.40, "xử lý tài sản đảm bảo"),
+    ("bán tài sản đảm bảo", -0.40, "xử lý tài sản đảm bảo"),
+    ("buộc hủy niêm yết", -0.55, "nguy cơ hủy niêm yết"),
+    ("đình chỉ niêm yết", -0.55, "nguy cơ hủy niêm yết"),
+    ("đình chỉ", -0.40, "đình chỉ"),
+    ("âm vốn chủ sở hữu", -0.45, "âm vốn chủ sở hữu"),
+    ("nợ quá hạn", -0.40, "nợ quá hạn"),
+    ("quá hạn thanh toán", -0.40, "nợ quá hạn"),
+    ("lợi nhuận giảm sâu", -0.40, "suy giảm lợi nhuận"),
+    ("lợi nhuận giảm", -0.30, "suy giảm lợi nhuận"),
+    ("giảm sâu", -0.30, "giảm sâu"),
+    ("bị phạt", -0.40, "bị phạt"),
+    ("xử phạt", -0.30, "xử phạt hành chính"),
+    ("truy thu", -0.35, "truy thu thuế"),
+    ("chậm trả", -0.35, "chậm trả"),
+    ("khoản lỗ", -0.30, "thua lỗ"),
+    ("nợ xấu", -0.30, "nợ xấu tăng"),
+    ("đưa vào cảnh báo", -0.35, "diện cảnh báo/kiểm soát"),
+    ("chuyển sang cảnh báo", -0.35, "diện cảnh báo/kiểm soát"),
+    ("bị cảnh báo", -0.30, "diện cảnh báo/kiểm soát"),
 )
 
 _EN_BULLISH_LEXICON: tuple[tuple[str, float, str], ...] = (
@@ -699,11 +756,37 @@ _NEGATION_PREFIX_RE = re.compile(
     r"(?:^|[\s,;:()\"'])"
     r"(?:không\s+hề|không\s+thể|không\s+đạt|không\s+bị|không\s+còn|không|"
     r"chưa\s+thể|chưa\s+đạt|chưa\s+có|chưa|chẳng|bác\s+bỏ|phủ\s+nhận|thất\s+bại\s+khi|"
+    # docs/37 S1: an adverse measure REMOVED before it is named ("gỡ bỏ hạn chế giao
+    # dịch", "bãi bỏ lệnh") - the cue-after-phrase case was covered, this one was not.
+    r"gỡ(?:\s+bỏ)?|bãi\s+bỏ|dỡ\s+bỏ|"
     r"not|no\s+longer|never|failed\s+to|fails\s+to|unable\s+to|unlikely\s+to|"
     r"without|denied|denies|refuted|refutes)"
     r"(?:\s+\w+){0,4}\s*$",
     re.IGNORECASE,
 )
+
+# docs/37 S1: "không những/chỉ A mà còn B" and "not only A but also B" are EMPHATIC, not
+# negations - "không những lãi ròng tăng mà còn ..." keeps its positive phrase.
+_NOT_ONLY_EMPHATIC_RE = re.compile(
+    r"(?:^|[\s,;:()\"'])(?:không\s+(?:những|chỉ|riêng)|chẳng\s+những|not\s+only\b)",
+    re.IGNORECASE,
+)
+_NEGATION_WORD_RE = re.compile(r"\b(?:không|chưa|chẳng|chưa hề|not|never|no)\b", re.IGNORECASE)
+
+
+def _window_negated(window: str) -> bool:
+    """True when ``window`` (the text right before a phrase, same clause) negates it."""
+    if not _NEGATION_PREFIX_RE.search(window):
+        return False
+    emphatic = None
+    for match in _NOT_ONLY_EMPHATIC_RE.finditer(window):
+        emphatic = match
+    if emphatic is None:
+        return True
+    # The emphatic construction only clears the negation when it is the LAST cue before
+    # the phrase ("không những không lãi" still carries a real "không").
+    return bool(_NEGATION_WORD_RE.search(window[emphatic.end() :]))
+
 
 # docs/30 C1: post-phrase reversal cues — a bearish phrase followed by a
 # reversal ("ngoại trừ đã được gỡ bỏ", "không còn bị thanh tra") flips polarity.
@@ -813,20 +896,20 @@ _VOLATILITY_LEVERAGE_TERMS: tuple[str, ...] = (
     "multiple compression",
 )
 
+# Binary OUTCOMES that can re-price a stock either way. docs/37 S4: routine governance
+# wording ("đại hội cổ đông", "nghị quyết HĐQT", "báo cáo tài chính quý", "earnings call",
+# scheduled "fomc", ambiguous "nâng hạng") was removed - it appears in almost every
+# Vietnamese corporate headline and made EVENT_DRIVEN_BINARY the default label.
 _BINARY_EVENT_KEYWORDS: tuple[str, ...] = (
-    "báo cáo tài chính quý",
-    "đại hội cổ đông",
-    "đhđcđ",
-    "nghị quyết hđqt",
-    "nới room",
-    "nâng hạng",
     "phán quyết",
-    "earnings call",
-    "earnings release",
+    "xét xử",
+    "sơ thẩm",
+    "phúc thẩm",
+    "nới room",
     "fda approval",
-    "fomc",
     "court verdict",
     "merger vote",
+    "shareholder vote",
 )
 
 
@@ -882,6 +965,10 @@ class ScoredSentimentHit:
     matched_tags: list[str] = field(default_factory=list)
     is_seeding: bool = False
     is_unverified_rumor: bool = False
+    # docs/37 S2 / finding E1: per-hit provenance for the text score.
+    is_reference: bool = False  # evergreen data page, not news (no score, not a driver)
+    title_has_target: bool = True  # the headline names the target ticker/company
+    attribution: float = 1.0  # weight factor from the headline attribution
 
 
 def resolve_equity_entity(
@@ -1197,7 +1284,109 @@ def is_entity_collision(entity: EquityEntity, hit: RawSentimentHit) -> bool:
         if has_bad and not has_anchor:
             return True
 
-    return False
+    # docs/37 S2: a VN-listed entity never has a US SEC EDGAR filing. "TransDigm Group INC
+    # (TDG) (CIK 0001260221) - Form 8-K" was a TIER_1 driver for TDG (HOSE).
+    return bool(entity.is_vietnam and "sec.gov/archives/" in (hit.url or "").lower())
+
+
+# --- docs/37 S2 (headline attribution) + finding E1 (reference pages) -------------------
+
+# Weight factor of a hit whose headline does NOT name the target (docs/37 S2).
+_ATTRIBUTION_OTHER_TICKER = 0.15  # headline is about other tickers (target only in the body)
+_ATTRIBUTION_NO_TICKER = 0.50  # market/sector headline with no ticker at all
+
+_REFERENCE_TITLE_RES: tuple[re.Pattern[str], ...] = tuple(
+    re.compile(p, re.IGNORECASE)
+    for p in (
+        # "HQC - Phân Tích Kỹ Thuật Nâng Cao, Fibonacci, Mây Ichimoku ... (VNDIRECT)"
+        r"phân tích kỹ thuật",
+        # "[HOSE:HQC] CTCP ... - Báo Cáo Phân Tích Cơ Bản (FA) & Chỉ Số Định Giá"
+        r"báo cáo phân tích cơ bản",
+        r"^\s*\[[A-Z]{3,6}:\w{3,12}\]",
+        # "HQC.VN - Hoang Quan Consulting - ... Corporation (VSE)" (profile page)
+        r"\b(?:joint stock company|corporation|company limited|jsc)\b"
+        r".*\((?:VSE|HSX|HNX|HOSE|UPCOM)\)\s*$",
+        # "VIX - Giá cổ phiếu, đồ thị, phân tích cơ bản | VietstockFinance"
+        r"[-|\u2013]\s*vietstockfinance\s*$",
+        r"tải tài liệu",
+        r"^giá cổ phiếu\b.{1,40}hôm nay",
+    )
+)
+
+
+def _is_reference_page(title: str) -> bool:
+    """Evergreen data-portal page (technical/FA report cover, listing or profile page)."""
+    clean = " ".join((title or "").split())
+    return bool(clean) and any(rx.search(clean) for rx in _REFERENCE_TITLE_RES)
+
+
+def _entity_name_forms(entity: EquityEntity) -> tuple[str, ...]:
+    """Lower-cased company names that identify ``entity`` in a headline."""
+    forms: list[str] = []
+    name = (entity.resolved_name or "").strip().lower()
+    if len(name) > 3:
+        forms.append(name)
+    if entity.is_vietnam:
+        rec = load_vn_tickers().get(entity.ticker) or {}
+        for key in ("short_name", "company_name"):
+            value = str(rec.get(key) or "").strip().lower()
+            if len(value) > 3 and value not in forms:
+                forms.append(value)
+    return tuple(forms)
+
+
+_HEADLINE_FALLBACK_CHARS = 200
+
+
+def _attribution_headline(hit: RawSentimentHit) -> str:
+    """The text judged as the hit's headline.
+
+    ``MarketSentimentDocInput.title`` defaults to ``""``: a caller that sends body text only
+    (``retrieved_documents``) would otherwise have every hit weighed as "no ticker in the
+    headline" and never yield a driver. Without a title, the opening sentence of the snippet
+    (or content) stands in for it.
+    """
+    title = " ".join((hit.title or "").split())
+    if title:
+        return title
+    body = " ".join((hit.snippet or hit.content or "").split())[:_HEADLINE_FALLBACK_CHARS]
+    cut = min((body.find(sep) for sep in (". ", "! ", "? ") if sep in body), default=-1)
+    return body[: cut + 1] if cut > 0 else body
+
+
+def _title_attribution(title: str, entity: EquityEntity) -> tuple[bool, bool]:
+    """(headline names the target, headline names OTHER known tickers).
+
+    Uses the news-wire tagger (docs/35 M1, precision 1.00 on its gold set) rather than a
+    bare substring test, so "SSI" inside a longer word or a place name does not count.
+    ``allowed_symbols`` must NOT be passed: it is a filter, and a filter of {target} would
+    hide exactly the OTHER tickers this test exists to find.
+    """
+    from app.retrieval.events import (  # lazy: avoids an import cycle
+        _is_all_caps_headline,
+        extract_ticker_evidence,
+    )
+
+    target = entity.ticker.upper()
+    try:
+        symbols = {ev.symbol.upper() for ev in extract_ticker_evidence(title, extra_known={target})}
+        # The tagger skips <=3-letter tokens in ALL-CAPS headlines (its precision guard),
+        # which is most Vietnamese adverse-event headlines, so the target token is also
+        # tested directly - but only there, and for tickers outside its catalog: elsewhere
+        # the tagger's guards (index codes, units, acronyms) are the point.
+        # "VIX Index | CBOE Volatility" is not VIX Securities.
+        if (
+            target not in symbols
+            and (target not in get_vn_ticker_symbols() or _is_all_caps_headline(title))
+            and re.search(rf"(?<![a-z0-9]){re.escape(target.lower())}(?![a-z0-9])", title.lower())
+        ):
+            symbols.add(target)
+    except Exception as exc:  # the tagger must never break scoring
+        logger.warning("sentiment_title_attribution_failed", error=type(exc).__name__)
+        symbols = set()
+    low = title.lower()
+    has_target = target in symbols or any(name in low for name in _entity_name_forms(entity))
+    return has_target, bool(symbols - {target})
 
 
 def _classify_domain_and_tier(
@@ -1303,45 +1492,80 @@ def _phrasing_fingerprint(text: str) -> str:
     return hashlib.sha256(core.encode("utf-8")).hexdigest()[:16]
 
 
-def _is_negated_match(low_text: str, phrase: str) -> bool:
+def _is_negated_match(low_text: str, phrase: str, *, reversal_flips: bool = True) -> bool:
     """True when EVERY occurrence is negated (kept for callers that need a
     single boolean); scoring itself now walks occurrences via
     ``_iter_occurrence_negated`` — an early un-negated mention no longer
-    masks a later negated one (docs/29-sentiment audit P1-1)."""
+    masks a later negated one (docs/29-sentiment audit P1-1).
+
+    ``reversal_flips`` defaults to the legacy behaviour (neutral-term callers in
+    the insider/uncertainty pillars); the lexicon scorer passes the phrase's own
+    polarity — docs/37 S1: a reversal cue must never flip a POSITIVE phrase."""
     idx = low_text.find(phrase)
     if idx < 0:
         return False
     occurrences = 0
     negated = 0
-    for _idx, neg in _iter_occurrence_negated(low_text, phrase):
+    for _idx, neg in _iter_occurrence_negated(low_text, phrase, reversal_flips=reversal_flips):
         occurrences += 1
         negated += 1 if neg else 0
     return occurrences > 0 and negated == occurrences
 
 
-def _iter_occurrence_negated(low_text: str, phrase: str):
-    """Yield (index, is_negated) per occurrence of ``phrase``."""
+def _iter_occurrence_negated(low_text: str, phrase: str, *, reversal_flips: bool = False):
+    """Yield (index, is_negated) per occurrence of ``phrase``.
+
+    ``reversal_flips`` (bearish phrases only) lets a reversal cue AFTER the phrase
+    flip it; a prefix negation always applies."""
     idx = low_text.find(phrase)
     while idx >= 0:
-        yield idx, _occurrence_negated(low_text, idx, phrase_len=len(phrase))
+        yield (
+            idx,
+            _occurrence_negated(
+                low_text, idx, phrase_len=len(phrase), reversal_flips=reversal_flips
+            ),
+        )
         idx = low_text.find(phrase, idx + len(phrase))
 
 
-def _occurrence_negated(low_text: str, idx: int, phrase_len: int = 0) -> bool:
-    if idx <= 0:
-        return False
+_SENTENCE_BREAKS = (".", "!", "?", ";", "\n")
+# A reversal cue must sit in the same clause as the phrase it claims to reverse.
+_CLAUSE_BREAKS = (*_SENTENCE_BREAKS, ",", "(", ")", "\u2014")
+# ...and so must a negation cue: a comma or a coordinating conjunction starts a new clause.
+_CLAUSE_CONJ_RE = re.compile(r",|\b(?:và|nhưng|hoặc|and|or|but|yet|while|whereas)\b")
+
+
+def _occurrence_negated(
+    low_text: str, idx: int, phrase_len: int = 0, *, reversal_flips: bool = False
+) -> bool:
+    # No early return at idx == 0: an empty prefix window simply negates nothing, and a
+    # phrase that OPENS the text ("Thanh tra đã được hoàn thành") still gets its reversal.
     window = low_text[max(0, idx - 48) : idx]
     # Stop at the nearest sentence/clause boundary inside the lookbehind window
-    for sep in (".", "!", "?", ";", "\n"):
+    for sep in _SENTENCE_BREAKS:
         pos = window.rfind(sep)
         if pos != -1:
             window = window[pos + 1 :]
-    if _NEGATION_PREFIX_RE.search(window):
+    # docs/37 S1: a negation cue does not cross a clause boundary either. Golden
+    # en_bear_09 - "fails to sustain margin and faces export ban": "fails to" negates
+    # "sustain margin", not the export ban of the NEXT clause (it flipped -0.40 to +0.30).
+    boundary = -1
+    for match in _CLAUSE_CONJ_RE.finditer(window):
+        boundary = match.end()
+    if boundary >= 0:
+        window = window[boundary:]
+    if _window_negated(window):
         return True
     # docs/30 C1: post-phrase reversal — a bearish phrase followed by a
-    # reversal cue ("ngoại trừ ... đã được gỡ bỏ") flips polarity.
-    if phrase_len > 0:
+    # reversal cue ("ngoại trừ ... đã được gỡ bỏ") flips polarity. The cue must be
+    # in the SAME clause: a reversal in the next sentence ("bán tháo. HĐQT đã hoàn
+    # thành mua lại") or in the next clause ("thoái vốn sau 3 tháng, không còn cổ
+    # đông lớn" - docs/37 S1, a real headline that scored BULLISH) is not about it.
+    if phrase_len > 0 and reversal_flips:
         after = low_text[idx + phrase_len : idx + phrase_len + 60]
+        cut = min((after.find(sep) for sep in _CLAUSE_BREAKS if sep in after), default=-1)
+        if cut != -1:
+            after = after[:cut]
         return bool(_POST_PHRASE_REVERSAL_RE.search(after))
     return False
 
@@ -1355,6 +1579,30 @@ def _extract_lexicon_terms(text: str) -> list[str]:
             if phrase in low:
                 terms.append(phrase)
     return terms
+
+
+# docs/37 S1: an un-negated bearish phrase at or below this weight is a material adverse
+# event (xiết nợ, khởi tố, bán chui, báo lỗ, guidance cut ...). When one is present the
+# segment score is floored here unless an explicit recovery term is present as well.
+_STRONG_NEGATIVE_WEIGHT = -0.40
+_ADVERSE_EVENT_FLOOR = -0.25
+_RECOVERY_TERMS: tuple[str, ...] = (
+    "thoát lỗ",
+    "thu hẹp lỗ",
+    "giảm lỗ",
+    "hồi phục",
+    "từ lỗ sang lãi",
+    "chuyển lãi",
+    "lãi trở lại",
+    "narrowed loss",
+    "narrowing losses",
+    "returned to profit",
+    "swung to profit",
+    "back to profit",
+    "profit recovery",
+    "loss recovery",
+    "margin recovery",
+)
 
 
 def _score_lexicon_segment(
@@ -1373,8 +1621,10 @@ def _score_lexicon_segment(
         _EN_BULLISH_LEXICON,
         _EN_BEARISH_LEXICON,
     )
+    strong_neg_seen = False
 
     for lex in all_lexicons:
+        lex_bearish = lex in (_VI_BEARISH_LEXICON, _EN_BEARISH_LEXICON)
         for phrase, weight, tag in lex:
             if phrase in low:
                 if any(
@@ -1386,19 +1636,33 @@ def _score_lexicon_segment(
                 mult = idf_weights.get(phrase, 1.0) if idf_weights else 1.0
                 neg_seen = False
                 pos_seen = False
-                for _idx, occ_neg in _iter_occurrence_negated(low, phrase):
+                for _idx, occ_neg in _iter_occurrence_negated(
+                    low, phrase, reversal_flips=lex_bearish
+                ):
                     if occ_neg:
                         score += -0.75 * weight * mult
                         neg_seen = True
                     else:
                         score += weight * mult
                         pos_seen = True
+                        if lex_bearish and weight <= _STRONG_NEGATIVE_WEIGHT:
+                            strong_neg_seen = True
                 if neg_seen:
                     neg_tag = f"phủ định: {tag}" if lang == "VI" else f"negated: {tag}"
                     if neg_tag not in tags:
                         tags.append(neg_tag)
                 if pos_seen and not neg_seen and tag not in tags:
                     tags.append(tag)
+
+    # docs/37 S1 (weight order): a material adverse event in the same segment cannot be
+    # out-voted by generic positive wording ("bị xiết nợ 26 thửa đất ... tăng trưởng").
+    # Exception: an explicit recovery of that very adversity ("thoát lỗ", "narrowed loss").
+    if (
+        strong_neg_seen
+        and score > _ADVERSE_EVENT_FLOOR
+        and not any(term in low for term in _RECOVERY_TERMS)
+    ):
+        score = _ADVERSE_EVENT_FLOOR
 
     # Secondary general financial polarity terms when no specific slang phrase fired
     if score == 0.0:
@@ -1426,7 +1690,12 @@ def _score_lexicon_segment(
         )
         for w_phrase, w_val in pos_fallback:
             if w_phrase in low:
-                score += -0.75 * w_val if _is_negated_match(low, w_phrase) else w_val
+                # a reversal cue after a positive fallback term never flips it (docs/37 S1)
+                score += (
+                    -0.75 * w_val
+                    if _is_negated_match(low, w_phrase, reversal_flips=False)
+                    else w_val
+                )
         for w_phrase, w_val in neg_fallback:
             if w_phrase in low:
                 score += -0.75 * w_val if _is_negated_match(low, w_phrase) else w_val
@@ -1681,7 +1950,7 @@ def analyze_omni_channel_sentiment(
             ohlcv_metrics.get("available")
             or proxy_metrics.get("available")
             or fundamentals_dict
-            or institutional_flows
+            or flows_have_data(institutional_flows)
             or market_breadth
             or analyst_consensus
         ):
@@ -1811,13 +2080,33 @@ def analyze_omni_channel_sentiment(
 
         freshness, time_decay = _compute_freshness(h.published_at, now=ref_now)
         tier_weight = TIER_WEIGHTS[tier]
-        effective_weight = round(tier_weight * time_decay, 4)
-        pol_score, pol_code, matched_tags = _score_lexicon(
-            full_text,
-            lang,
-            idf_weights=idf_weights,
-            target_entity=entity,
-        )
+        # Finding E1 (docs/37 baseline): evergreen data pages are regenerated daily (so
+        # they look fresh) and their snippet is a wall of technical vocabulary - they
+        # were the #1 NEGATIVE driver for almost every ticker. They carry no news: no
+        # lexicon score, and they are kept out of the factual set below.
+        is_reference = _is_reference_page(h.title)
+        pol_code: Literal["POSITIVE", "NEGATIVE", "NEUTRAL"]
+        matched_tags: list[str]
+        if is_reference:
+            pol_score, pol_code, matched_tags = 0.0, "NEUTRAL", []
+        else:
+            pol_score, pol_code, matched_tags = _score_lexicon(
+                full_text,
+                lang,
+                idf_weights=idf_weights,
+                target_entity=entity,
+            )
+        # docs/37 S2: an article whose headline is about OTHER tickers and only mentions
+        # the target in passing weighs <= 0.2x; market/sector coverage with no ticker in
+        # the headline (target only in the body) weighs 0.5x.
+        title_has_target, title_has_other = _title_attribution(_attribution_headline(h), entity)
+        if title_has_target:
+            attribution = 1.0
+        elif title_has_other:
+            attribution = _ATTRIBUTION_OTHER_TICKER
+        else:
+            attribution = _ATTRIBUTION_NO_TICKER
+        effective_weight = round(tier_weight * time_decay * attribution, 4)
         quote = _extract_verbatim_quote(h, entity.ticker)
 
         if is_unverified_rumor:
@@ -1843,11 +2132,15 @@ def analyze_omni_channel_sentiment(
                 matched_tags=matched_tags,
                 is_seeding=is_seeding,
                 is_unverified_rumor=is_unverified_rumor,
+                is_reference=is_reference,
+                title_has_target=title_has_target,
+                attribution=attribution,
             )
         )
 
-    # Factual hits exclude unverified social rumors (Phase 2B-2 rule)
-    factual_hits = [s for s in scored_hits if not s.is_unverified_rumor]
+    # Factual hits exclude unverified social rumors (Phase 2B-2 rule) and reference
+    # pages (E1): only real news about the target moves the text score.
+    factual_hits = [s for s in scored_hits if not s.is_unverified_rumor and not s.is_reference]
     # PASS-2 audit P2-9: the old `and not scored_hits` made this branch dead
     # (scored_hits is provably non-empty here) — rumor-only input now returns
     # the honest INSUFFICIENT-factual payload instead of falling through.
@@ -1856,7 +2149,7 @@ def analyze_omni_channel_sentiment(
             ohlcv_metrics.get("available")
             or proxy_metrics.get("available")
             or fundamentals_dict
-            or institutional_flows
+            or flows_have_data(institutional_flows)
             or market_breadth
             or analyst_consensus
         ):
@@ -1936,26 +2229,34 @@ def analyze_omni_channel_sentiment(
     label = _score_to_label(composite_score)
     momentum_24h = _compute_momentum_24h(factual_hits)
 
-    # Calibrated confidence incorporating sample saturation, tier-1/2 share,
-    # polarization agreement, and independent quantitative pillar coverage.
+    # docs/37 S5: evidence_strength (how much / how fresh / how authoritative the evidence
+    # is) is reported on its own; confidence says how sure the LABEL is. The old formula
+    # was pure evidence volume and returned 0.96 for a NEUTRAL whose composite was ~0.
     total_eff_weight = sum(s.effective_weight for s in factual_hits)
-    has_tier12 = any(s.tier in ("TIER_1", "TIER_2") for s in factual_hits)
     all_weighted_prelim = [(sh.effective_weight, sh.polarity_score) for sh in factual_hits]
     pol_index = compute_consensus_polarization(all_weighted_prelim)
-    sat_term = 1.0 - math.exp(-total_eff_weight / 2.2)
-    raw_conf = (
-        0.22
-        + 0.44 * sat_term
-        + (0.12 if has_tier12 else 0.0)
-        + 0.08 * (1.0 - pol_index)
-        + min(0.18, 0.06 * quant_pillars)
+    sat_term = 1.0 - math.exp(-total_eff_weight / 1.2)
+    tier12_share = (
+        sum(s.effective_weight for s in factual_hits if s.tier in ("TIER_1", "TIER_2"))
+        / total_eff_weight
+        if total_eff_weight > 0.0
+        else 0.0
     )
-    # Pillar disagreement (text vs quant pointing opposite ways) lowers certainty:
-    # volume of evidence must not read as confidence when the pillars conflict.
-    if quant_score is not None and text_score * quant_score < 0:
-        disagreement = min(abs(text_score), abs(quant_score))
-        raw_conf -= min(0.25, 1.5 * disagreement)
-    confidence = 0.15 if not factual_hits else round(max(0.15, min(0.96, raw_conf)), 2)
+    evidence_strength = round(
+        min(
+            1.0,
+            0.50 * sat_term + 0.25 * tier12_share + 0.25 * min(1.0, quant_pillars / 3.0),
+        ),
+        2,
+    )
+    confidence = _label_confidence(
+        label=label,
+        composite_score=composite_score,
+        evidence_strength=evidence_strength,
+        pol_index=pol_index,
+        text_score=text_score,
+        quant_score=quant_score,
+    )
 
     # Risk circuit breakers & Market Regime (Phase 3)
     breakers: list[str] = []
@@ -1969,7 +2270,9 @@ def analyze_omni_channel_sentiment(
         social_score=social_crowd_score,
         official_hits=official_hits,
         social_hits=social_all,
-        all_hits=scored_hits,
+        # docs/37 S4: catalysts and polarization are read from factual NEWS only (no
+        # rumors, no reference pages), and a catalyst must be in the headline.
+        all_hits=factual_hits,
         total_eff_weight=total_eff_weight,
     )
 
@@ -1994,9 +2297,12 @@ def analyze_omni_channel_sentiment(
         if "INSUFFICIENT_DATA" not in breakers:
             breakers.append("INSUFFICIENT_DATA")
 
-    # Top verified drivers (exclude unverified rumors, sorted by effective_weight * |polarity|)
+    # Top verified drivers: factual news whose HEADLINE names the target (docs/37 S2 - a
+    # market roundup that only mentions the ticker in its body is not a driver), ranked by
+    # effective_weight * |polarity|.
+    driver_pool = [s for s in factual_hits if s.title_has_target]
     sorted_drivers = sorted(
-        factual_hits,
+        driver_pool,
         key=lambda x: (x.effective_weight * (0.5 + abs(x.polarity_score)), x.effective_weight),
         reverse=True,
     )[:8]
@@ -2094,6 +2400,9 @@ def analyze_omni_channel_sentiment(
             "institutional_vs_retail_spread": spread,
             "label": label,
             "confidence": confidence,
+            # docs/37 S5: volume/freshness/authority of the evidence, kept apart from the
+            # label confidence (additive field; existing contract keys unchanged).
+            "evidence_strength": evidence_strength,
             "market_regime": regime,
             "momentum_24h": momentum_24h,
         },
@@ -2103,6 +2412,26 @@ def analyze_omni_channel_sentiment(
         "analyst_consensus": analyst_consensus,
         "corporate_events": corporate_events,
         "historical_s_score": historical_s_score,
+        # docs/37 S2 + E1: what was kept out of the text score, and why.
+        "attribution_audit": {
+            "reference_pages_excluded": sum(1 for s in scored_hits if s.is_reference),
+            "hits_headline_about_other_tickers": sum(
+                1
+                for s in scored_hits
+                if not s.is_reference
+                and not s.title_has_target
+                and s.attribution == _ATTRIBUTION_OTHER_TICKER
+            ),
+            "hits_headline_without_ticker": sum(
+                1
+                for s in scored_hits
+                if not s.is_reference
+                and not s.title_has_target
+                and s.attribution == _ATTRIBUTION_NO_TICKER
+            ),
+            "factual_news_hits": len(factual_hits),
+            "driver_hits_headline_names_target": len(driver_pool),
+        },
         "network_telemetry": {
             "official_and_media": {
                 "weighted_score": official_score,
@@ -2164,6 +2493,46 @@ def _score_to_label(score: float) -> SentimentLabel:
     if score <= -0.15:
         return "BEARISH"
     return "NEUTRAL"
+
+
+# docs/37 S5: a NEUTRAL verdict can never claim more certainty than this. Measured 01/12:
+# NEUTRAL with composite ~0 came with confidence 0.96 because the old number only measured
+# evidence volume.
+_NEUTRAL_CONFIDENCE_CAP = 0.60
+_DIRECTIONAL_ENTRY = 0.15  # |score| at which BULLISH / BEARISH starts
+_STRONG_ENTRY = 0.45  # |score| at which STRONG_* starts
+_MARGIN_FULL = 0.20  # |score| beyond the entry threshold that counts as a full margin
+
+
+def _label_confidence(
+    *,
+    label: SentimentLabel,
+    composite_score: float,
+    evidence_strength: float,
+    pol_index: float,
+    text_score: float | None,
+    quant_score: float | None,
+) -> float:
+    """How sure the LABEL is (not how much evidence there is - that is ``evidence_strength``).
+
+    Directional labels gain from the margin beyond their entry threshold, from agreement
+    between hits and from evidence strength. NEUTRAL is capped: a composite near zero is
+    most often mixed or thin evidence, not a measured "no sentiment".
+    Pillar disagreement (text vs quant pointing opposite ways) lowers every label.
+    """
+    agreement = max(0.0, 1.0 - pol_index)
+    if label == "NEUTRAL":
+        conf = _NEUTRAL_CONFIDENCE_CAP * evidence_strength * (0.75 + 0.25 * agreement)
+        ceiling = _NEUTRAL_CONFIDENCE_CAP
+    else:
+        entry = _STRONG_ENTRY if label.startswith("STRONG") else _DIRECTIONAL_ENTRY
+        margin = min(1.0, max(0.0, (abs(composite_score) - entry) / _MARGIN_FULL))
+        conf = (0.45 + 0.40 * margin + 0.15 * agreement) * (0.5 + 0.5 * evidence_strength)
+        ceiling = 0.96
+    if text_score is not None and quant_score is not None and text_score * quant_score < 0:
+        disagreement = min(abs(text_score), abs(quant_score))
+        conf -= min(0.25, 1.5 * disagreement)
+    return round(max(0.15, min(ceiling, conf)), 2)
 
 
 def _compute_momentum_24h(hits: list[ScoredSentimentHit]) -> Momentum24h:
@@ -2244,15 +2613,21 @@ def _classify_regime(
         return "DISTRIBUTION_PRESSURE"
 
     # EVENT_DRIVEN_BINARY: Pending major catalyst or sharp polarization
+    # docs/37 S4: the catalyst must be a genuinely binary OUTCOME named in the HEADLINE of
+    # a factual news hit. The old test matched routine governance wording ("đại hội cổ
+    # đồng", "nghị quyết HĐQT", "báo cáo tài chính quý" ...) anywhere in title+body of any
+    # hit incl. rumors, which labelled 84 % of a 25-ticker baseline "binary".
     has_binary_catalyst = any(
-        any(k in h.text.lower() for k in _BINARY_EVENT_KEYWORDS) for h in all_hits
+        any(k in h.title.lower() for k in _BINARY_EVENT_KEYWORDS) for h in all_hits
     )
     # Polarization must be material: both sides need >= 30% of the evidence weight,
     # otherwise one stray opposite headline would label every ticker "binary".
     pos_w = sum(h.effective_weight for h in all_hits if h.polarity == "POSITIVE")
     neg_w = sum(h.effective_weight for h in all_hits if h.polarity == "NEGATIVE")
     polarized = min(pos_w, neg_w) >= 0.30 * total_eff_weight
-    if has_binary_catalyst or polarized:
+    # A pending catalyst makes the regime "binary" only while the factual evidence is not
+    # already directional: once Tier 1/2 news points one way, that is the regime.
+    if (has_binary_catalyst and abs(official_score) < 0.20) or polarized:
         return "EVENT_DRIVEN_BINARY"
 
     if official_score >= 0.20 or social_score >= 0.30:
@@ -2798,12 +3173,18 @@ def _quant_only_payload(
     has_ohlcv_or_proxy = bool(
         ohlcv_metrics.get("available")
         or proxy_metrics.get("available")
-        or institutional_flows
+        or flows_have_data(institutional_flows)
         or analyst_consensus
     )
     confidence = min(0.65, 0.28 + 0.08 * q_pillars) if has_ohlcv_or_proxy else 0.2
+    if label == "NEUTRAL":
+        # docs/37 S5: the NEUTRAL cap holds on every payload shape.
+        confidence = min(confidence, _NEUTRAL_CONFIDENCE_CAP)
     if fg is None and q_score is None:
         confidence = min(confidence, 0.18)
+    # docs/37 S5: here the only evidence is the quant telemetry - three independent
+    # pillars count as full strength.
+    evidence_strength = round(min(1.0, q_pillars / 3.0), 2)
 
     vn_platforms = sorted({s.platform for s in vn_social_hits})
     global_platforms = sorted({s.platform for s in global_social_hits})
@@ -2833,6 +3214,7 @@ def _quant_only_payload(
             "institutional_vs_retail_spread": inst_vs_retail,
             "label": label,
             "confidence": round(confidence, 2),
+            "evidence_strength": evidence_strength,
             # C2 (docs/30): map quant score to a meaningful regime instead of
             # the hardcoded LOW_SIGNAL_NOISE — a strongly-quant ticker with
             # no text hits is NOT "no signal".
@@ -2909,6 +3291,7 @@ def _insufficient_data_payload(
             "institutional_vs_retail_spread": 0.0,
             "label": "NEUTRAL",
             "confidence": 0.0,
+            "evidence_strength": 0.0,
             "market_regime": "LOW_SIGNAL_NOISE",
             "momentum_24h": "UNKNOWN",
         },

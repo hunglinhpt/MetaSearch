@@ -82,7 +82,7 @@ chunk của MetaSearch), `/v1/search/batch`. Đổi hợp đồng các route nà
 - [ ] B1–B4 có test, full pytest + ruff + mypy + OpenAPI snapshot (chỉ thêm) xanh; bản sao `.env.lbs.bak-<ngày>` trước khi sửa env.
 - [ ] Chạy tay: `curl -H "Host: evil.example:8000" http://127.0.0.1:8000/v1/search?q=x` → 403; `PATCH /v1/llm/...` không khoá → 401.
 - [ ] G1: tắt LBS → `/v1/answer` vẫn trả (pollinations); bật LBS → `custom`. G4 có số đo trước/sau.
-- [ ] S1–S5: bộ vàng mở rộng + đo lại 5 mã HQC/SSI/VNM/HPG/FPT, ghi số vào §6 tài liệu này.
+- [x] S1–S5: bộ vàng mở rộng + đo lại 5 mã HQC/SSI/VNM/HPG/FPT, ghi số vào §6 tài liệu này — **còn một phép đo S3 trong phiên giao dịch thật** (thứ Hai 07/12 09:15–14:30 ICT: `python scripts/eval_sentiment_live.py flows`).
 
 ## 6. Số đo sau khi làm
 
@@ -91,3 +91,28 @@ chunk của MetaSearch), `/v1/search/batch`. Đổi hợp đồng các route nà
 - Khác câu chữ §2.2 G2 "không mở breaker": giữ đường pollinations (3 lần 429 liên tiếp mới tạm dừng, đúng `Retry-After`, không leo thang; fallback pollinations trong lúc chờ).
 - Sửa §1 B3: lệnh tạo khoá đúng là `python -m app.cli keys create owner-ui --role admin` (tên là đối số vị trí).
 - Live sau deploy: xem CHANGELOG 4.8.0 và §5 bên dưới khi chạy tay.
+
+### S1–S5 + E1 — bản đề xuất 4.8.3 (2026-12-05, `zcode-glm-66ed6ab0`; review chéo `claude-opus-cdb51eb6`: kết quả trên board)
+Cách đo: `scripts/eval_sentiment_live.py capture` chụp đúng đầu vào của analyzer cho 25 mã HOSE trên bản nền `e959e41` (04/12, in-process, DB tạm), rồi `replay` chấm bản mới trên **cùng bộ bằng chứng đó** — nguồn sống trôi nên hai lần gọi live không so được với nhau. Bản mềm mô tả thay đổi ở `coordination/changes/S1-S5.md`.
+
+| Chỉ số | Trước | Sau |
+|---|---|---|
+| S4 — `EVENT_DRIVEN_BINARY` (25 mã) | 21/25 (84 %) | **0/25** |
+| S5 — NEUTRAL gần 0 (±0,15) mà `confidence` > 0,6 | 22/25 | **0/25** (confidence 0,18–0,67) |
+| S2 — driver có tiêu đề không nêu mã/tên đích | 38/194 (ở 21/25 mã) | **0/223** |
+| E1 — driver là trang tham chiếu (phân tích kỹ thuật, hồ sơ) | 66/194 | **0** (78 trang bị loại) |
+| Bộ vàng | 64 ca, accuracy 0,9688, macro-F1 0,9673 | **90 ca, accuracy 1,0, macro-F1 1,0** (64 ca cũ 64/64; cohort `s1_negative_vi` 26/26) |
+
+5 mã tham chiếu, cùng bằng chứng:
+
+| Mã | Trước | Sau |
+|---|---|---|
+| HQC | NEUTRAL −0,060 · conf 0,96 | NEUTRAL −0,067 · conf 0,57 |
+| SSI | NEUTRAL 0,020 · conf 0,93 · EDB | NEUTRAL 0,032 · conf 0,48 |
+| VNM | NEUTRAL 0,148 · conf 0,96 · EDB | BULLISH 0,194 · conf 0,67 |
+| HPG | NEUTRAL 0,086 · conf 0,92 · EDB | NEUTRAL 0,112 · conf 0,55 |
+| FPT | BULLISH 0,186 · conf 0,96 · EDB | BULLISH 0,183 · conf 0,61 |
+
+- **S3, đo live 5 mã (thứ Bảy 01:18 ICT, ngoài phiên)**: `foreign_*` khác null **5/5** (trước null) — ví dụ HQC `foreign_net_val_5d_bil = −0,018`, VNM `+197,4` tỷ; `matched_price` + `trading_date = 2026-12-04` 5/5; `active_*` null kèm `off_session`; room ngoại còn lại 3/5 (SSI, HPG `no_data`: iBoard trả `listedShare = 0`). **Chưa đo được**: `active_*` trong phiên thật (thị trường đóng) — chỉ có test trên payload chụp trong phiên với đồng hồ ghim.
+- Lỗi tự bắt được khi viết test trên payload thật (đã sửa, có test): nhánh tự doanh trộn khối lượng `KLcp*` vào phép trừ tiền; làm tròn 3 chữ số sụp giá trị nhỏ thành `-0.0`; tổng "5 ngày" đếm theo số giá trị thay vì số dòng; HTTP 200 thân không đọc được bị ghi `no_data`; mã không tồn tại trên SSI (`data: null`) bị ghi `parse_error`; `allowed_symbols` của tagger là bộ lọc nên hệ số ×0,15 chưa từng được áp dụng; "VIX Index | CBOE Volatility" bị gán cho VIX (HOSE); trường null khi nguồn khoẻ lại mang `missing_reason = "ok"`.
+- Lưu ý phép đo: hit không nhắc mã/tên/alias đã bị `is_entity_collision` loại từ trước (NAV: 58 truy xuất → 2 còn lại). "Tỉ lệ hit không nhắc mã" phải tính bằng chính hàm đó — một phép đo ban đầu của tôi dùng tagger (chỉ biết mã Việt Nam) cho ra 67 % sai.

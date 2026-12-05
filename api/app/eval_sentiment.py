@@ -94,10 +94,15 @@ def evaluate_sentiment_golden(
                 "id": case["id"],
                 "ticker": ticker,
                 "case_type": case_type,
+                # docs/37 S1: cases added by a task carry their own cohort so the task's
+                # acceptance ("accuracy >= 0.95 on the added part, old cases do not drop")
+                # is read off the report instead of recomputed by hand.
+                "cohort": str(case.get("cohort") or "legacy"),
                 "expected": expected,
                 "predicted": pred,
                 "raw_label": out["sentiment_summary"]["label"],
                 "score": out["sentiment_summary"]["composite_score"],
+                "confidence": out["sentiment_summary"]["confidence"],
                 "correct": pred == expected and audit_ok,
                 "audit_ok": audit_ok,
             }
@@ -123,12 +128,31 @@ def evaluate_sentiment_golden(
     accuracy = sum(1 for r in records if r["correct"]) / len(records) if records else 0.0
     macro_f1 = sum(f1_scores) / len(f1_scores) if f1_scores else 0.0
     threshold = float(payload.get("threshold_macro_f1", 0.85))
+    cohorts: dict[str, dict[str, float]] = {}
+    for name in sorted({r["cohort"] for r in records}):
+        members = [r for r in records if r["cohort"] == name]
+        cohorts[name] = {
+            "n": len(members),
+            "accuracy": round(sum(1 for r in members if r["correct"]) / len(members), 4),
+        }
+
+    # docs/37 S5 calibration check: correct predictions must carry more label confidence
+    # than wrong ones (mean confidence per outcome; None when a side is empty).
+    def _mean_conf(correct: bool) -> float | None:
+        vals = [r["confidence"] for r in records if r["correct"] is correct]
+        return round(sum(vals) / len(vals), 4) if vals else None
+
     return {
         "n_cases": len(records),
         "accuracy": round(accuracy, 4),
         "macro_f1": round(macro_f1, 4),
         "threshold_macro_f1": threshold,
         "passed": macro_f1 >= threshold,
+        "cohorts": cohorts,
+        "confidence_calibration": {
+            "mean_when_correct": _mean_conf(True),
+            "mean_when_wrong": _mean_conf(False),
+        },
         "collision_rejection_rate": (
             round(collision_dropped / collision_total, 4) if collision_total else 1.0
         ),

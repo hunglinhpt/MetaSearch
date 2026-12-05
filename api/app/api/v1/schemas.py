@@ -271,6 +271,9 @@ class SentimentSummaryOut(BaseModel):
     institutional_vs_retail_spread: float
     label: Literal["STRONG_BULLISH", "BULLISH", "NEUTRAL", "BEARISH", "STRONG_BEARISH"]
     confidence: float
+    # docs/37 S5 (x-since 4.8.3, additive): volume / freshness / authority of the evidence,
+    # 0..1 - kept apart from ``confidence`` (how sure the LABEL is).
+    evidence_strength: float = Field(default=0.0, ge=0.0, le=1.0)
     market_regime: Literal[
         "STEALTH_ACCUMULATION",
         "MOMENTUM_MARKUP",
@@ -475,6 +478,18 @@ class SentimentBenchmarkStandardsOut(BaseModel):
     seven_pillar_checklist: list[SentimentPillarChecklistItemOut] = Field(default_factory=list)
 
 
+class SentimentAttributionAuditOut(BaseModel):
+    """docs/37 S2 + finding E1 (x-since 4.8.3, additive): what was kept out of the text
+    score and why. ``factual_news_hits`` is the set the text score is computed on;
+    ``driver_hits_headline_names_target`` is the set top drivers are drawn from."""
+
+    reference_pages_excluded: int = 0
+    hits_headline_about_other_tickers: int = 0
+    hits_headline_without_ticker: int = 0
+    factual_news_hits: int = 0
+    driver_hits_headline_names_target: int = 0
+
+
 class MarketSentimentResponse(BaseModel):
     module: Literal["omni_channel_equity_sentiment_v2"] = "omni_channel_equity_sentiment_v2"
     entity: SentimentEntityOut
@@ -484,6 +499,9 @@ class MarketSentimentResponse(BaseModel):
     social_integrity_audit: SocialIntegrityAuditOut
     top_verified_drivers: list[VerifiedDriverOut] = Field(default_factory=list)
     risk_circuit_breakers: list[str] = Field(default_factory=list)
+    attribution_audit: SentimentAttributionAuditOut = Field(
+        default_factory=SentimentAttributionAuditOut
+    )
     institutional_flows: dict[str, Any] | None = None
     market_breadth: dict[str, Any] | None = None
     analyst_consensus: dict[str, Any] | None = None

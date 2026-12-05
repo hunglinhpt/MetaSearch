@@ -9,10 +9,11 @@ import httpx
 import pytest
 
 from app.retrieval.sentiment_quant import (
+    _FLOW_EXPECTED_FIELDS,
     OhlcvBarInput,
     _cafef_num,
     _extract_cafef_rows,
-    _to_bil_vnd,
+    _vnd_to_bil,
     compute_cmf,
     compute_mfi,
     compute_realized_vol_annualized,
@@ -28,6 +29,7 @@ from app.retrieval.sentiment_quant import (
     fetch_ssi_hose_breadth,
     fetch_ssi_iboard_orderflow,
     fetch_vn_benchmark,
+    flows_have_data,
 )
 
 
@@ -70,9 +72,12 @@ def test_mfi_cmf_vol_edge_cases():
 
 
 def test_cafef_row_helpers():
-    assert _to_bil_vnd(2.5e10) == 25.0  # raw VND -> billions
-    assert _to_bil_vnd(1.5) == 1.5  # already in billions
-    assert _to_bil_vnd(None) is None
+    # docs/37 S3: the money columns are ALWAYS raw VND (probed 04/12/2026); the old
+    # ">= 1e6 means VND" heuristic read VND 378,000 as 0.378 billion.
+    assert _vnd_to_bil(2.5e10) == 25.0
+    assert _vnd_to_bil(378000) == pytest.approx(0.000378)
+    assert _vnd_to_bil(None) is None
+    assert _vnd_to_bil(float("nan")) is None
     assert _extract_cafef_rows({"Data": {"Data": [{"Ngay": "x"}]}}) == [{"Ngay": "x"}]
     assert _extract_cafef_rows({"Data": {"ListDataTuDoanh": [{"a": 1}]}}) == [{"a": 1}]
     assert _extract_cafef_rows("nope") == []
@@ -376,9 +381,11 @@ async def test_cafef_vn_flows_happy_path():
                 },
             )
         if ep == "GDTuDoanh":
+            # docs/37 S3: the live rows carry money as "GtMua"/"GtBan" (raw VND). The
+            # volumes of the same rows ("KLcpMua"/"KlcpBan") are shares, not money.
             return httpx.Response(
                 200,
-                json={"Data": [{"KLTDMua": 5e9, "KLTDBan": 3e9}]},
+                json={"Data": [{"Date": "20/11/2026", "GtMua": 5e9, "GtBan": 3e9}]},
             )
         return httpx.Response(
             200,
@@ -390,12 +397,16 @@ async def test_cafef_vn_flows_happy_path():
             },
         )
 
-    flows = await fetch_cafef_vn_flows("FPT", client=_mock(handler))
+    # pinned clock: a disclosure older than the 5-session window is "stale_data" (docs/37 S3)
+    flows = await fetch_cafef_vn_flows(
+        "FPT", client=_mock(handler), now=datetime(2026, 11, 21, 3, tzinfo=UTC)
+    )
     assert "CafeF GDKhoiNgoai" in flows["sources"]
     assert flows["foreign_net_val_5d_bil"] == 25.0
     assert flows["foreign_net_vol_20d"] == 1_000_000
     assert flows["foreign_as_of"] == "20/11/2026"
     assert flows["prop_net_val_5d_bil"] == 2.0  # (5e9 - 3e9) -> 2 bil
+    assert flows["prop_as_of"] == "2026-11-20"
     assert flows["insider_buy_shares"] == 100_000
     assert flows["insider_sell_shares"] == 40_000
     assert flows["insider_mspr"] == pytest.approx(42.86)
@@ -655,14 +666,26 @@ async def test_institutional_extras_vietnam_merges_everything():
 
 
 @pytest.mark.asyncio
-async def test_institutional_extras_vietnam_empty_flows_become_none():
+async def test_institutional_extras_vietnam_dead_sources_report_reasons():
+    """docs/37 S3 changed the contract on purpose: a Vietnamese ticker always gets a flows
+    object, because ``None`` hid WHY nothing could be measured. Every expected field now
+    carries ``missing_reason`` (here ``source_error``: all upstreams answer 503) and no
+    measured value is present."""
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(lambda r: httpx.Response(503))
     ) as dead_client:
         extras = await fetch_institutional_sentiment_extras(
-            "FPT", is_vietnam=True, client=dead_client
+            "FPT",
+            is_vietnam=True,
+            client=dead_client,
+            now=datetime(2026, 12, 4, 3, tzinfo=UTC),  # 10:00 ICT, inside the session
         )
-    assert extras["institutional_flows"] is None
+    flows = extras["institutional_flows"]
+    assert isinstance(flows, dict)
+    assert flows_have_data(flows) is False
+    assert flows["session_state"] == "in_session"
+    assert set(flows["missing_reason"]) == set(_FLOW_EXPECTED_FIELDS)
+    assert set(flows["missing_reason"].values()) == {"source_error"}
     assert extras["market_breadth"] is None
 
 

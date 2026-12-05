@@ -5,6 +5,7 @@ import {
   createPersonalPodcast,
   fetchMarketEvents,
   fetchMarketNewsWire,
+  flowsHaveMeasuredValue,
   getLLMHealth,
   groundingLabel,
   hybridSearch,
@@ -170,5 +171,27 @@ describe("groundingLabel (docs/36 X1)", () => {
     expect(groundingLabel("ungrounded")).toContain("không có nguồn");
     expect(groundingLabel(undefined)).toBe("");
     expect(groundingLabel("something-new")).toBe("");
+  });
+});
+
+describe("flowsHaveMeasuredValue (docs/37 S3)", () => {
+  it("is false for no flows and for a flows object that only explains missing values", () => {
+    expect(flowsHaveMeasuredValue(undefined)).toBe(false);
+    expect(flowsHaveMeasuredValue(null)).toBe(false);
+    expect(flowsHaveMeasuredValue({})).toBe(false);
+    // a Vietnamese ticker always gets this object outside the trading session
+    expect(
+      flowsHaveMeasuredValue({
+        session_state: "weekend",
+        missing_reason: { active_buy_vol: "off_session", insider_mspr: "stale_data" },
+      })
+    ).toBe(false);
+  });
+
+  it("is true as soon as one displayed field was measured (zero counts)", () => {
+    expect(flowsHaveMeasuredValue({ foreign_net_val_5d_bil: 0 })).toBe(true);
+    expect(flowsHaveMeasuredValue({ prop_net_val_5d_bil: -0.000378 })).toBe(true);
+    expect(flowsHaveMeasuredValue({ active_buy_ratio: 0.3529 })).toBe(true);
+    expect(flowsHaveMeasuredValue({ insider_mspr: 0 })).toBe(true);
   });
 });

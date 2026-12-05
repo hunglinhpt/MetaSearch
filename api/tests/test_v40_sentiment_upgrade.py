@@ -284,7 +284,11 @@ class TestVerifiedKeylessConnectors:
             return httpx.Response(404)
 
         cli = _mock(handler)
-        flows = await fetch_cafef_vn_flows("FPT", client=cli)
+        # docs/37 S3: the parser drops proprietary disclosures older than the window the
+        # "5-day" field describes, so the fixture date (19/11/2026) needs its own clock.
+        flows = await fetch_cafef_vn_flows(
+            "FPT", client=cli, now=datetime(2026, 11, 20, 3, tzinfo=UTC)
+        )
         assert flows["foreign_net_val_5d_bil"] == 80.0
         assert flows["prop_net_val_5d_bil"] == 15.0
         assert flows["insider_mspr"] == 50.0

@@ -105,6 +105,20 @@ export function groundingLabel(status: string | undefined): string {
   }
 }
 
+// docs/37 S3: for a Vietnamese ticker `institutional_flows` is always an object (it explains
+// why a field is null), so "object exists" no longer means "something was measured".
+export function flowsHaveMeasuredValue(
+  flows: Record<string, unknown> | null | undefined
+): boolean {
+  if (!flows) return false;
+  return (
+    flows.foreign_net_val_5d_bil != null ||
+    flows.prop_net_val_5d_bil != null ||
+    flows.active_buy_ratio != null ||
+    flows.insider_mspr != null
+  );
+}
+
 export type LLMOverridePayload = {
   provider?: string;
   protocol?: "openai" | "anthropic";
@@ -1620,6 +1634,9 @@ export type MarketSentimentResponse = {
     institutional_vs_retail_spread: number;
     label: "STRONG_BULLISH" | "BULLISH" | "NEUTRAL" | "BEARISH" | "STRONG_BEARISH";
     confidence: number;
+    /** docs/37 S5: volume / freshness / authority of the evidence (0..1), apart from
+     *  `confidence` (how sure the LABEL is). */
+    evidence_strength?: number;
     market_regime: string;
     momentum_24h: string;
   };
@@ -1707,6 +1724,14 @@ export type MarketSentimentResponse = {
   };
   top_verified_drivers: VerifiedSentimentDriver[];
   risk_circuit_breakers: string[];
+  /** docs/37 S2 + E1: what was kept out of the text score and why. */
+  attribution_audit?: {
+    reference_pages_excluded: number;
+    hits_headline_about_other_tickers: number;
+    hits_headline_without_ticker: number;
+    factual_news_hits: number;
+    driver_hits_headline_names_target: number;
+  };
   institutional_flows?: Record<string, unknown> | null;
   market_breadth?: Record<string, unknown> | null;
   analyst_consensus?: Record<string, unknown> | null;

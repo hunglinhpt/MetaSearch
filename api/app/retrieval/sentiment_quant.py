@@ -14,16 +14,19 @@ standards without synthesizing synthetic candles or proxy estimates:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import csv
 import io
 import json
 import logging
 import math
+import re
 import statistics
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
-from typing import Any, TypeGuard
+from datetime import UTC, date, datetime, timedelta, timezone
+from typing import Any, Literal, TypeGuard
 from urllib.parse import quote
 
 import httpx
@@ -1306,30 +1309,215 @@ async def fetch_sentiment_quant_context(
     return bars, src_name, src_url, as_of, fa_snap
 
 
-def _to_bil_vnd(raw_val: float | None) -> float | None:
+# --- docs/37 S3: Vietnamese session clock and honest "why is this field null" ----------
+# Asia/Ho_Chi_Minh is UTC+7 without DST: a fixed offset is exact and needs no tzdata
+# (Windows ships no system zone database).
+_VN_TZ = timezone(timedelta(hours=7))
+_VN_SESSION_OPEN_MIN = 9 * 60 + 15  # 09:15 ICT
+_VN_SESSION_CLOSE_MIN = 14 * 60 + 30  # 14:30 ICT (docs/37 §3 S3)
+# A "5-day" proprietary net flow needs a disclosure inside this window; CafeF stopped
+# publishing GDTuDoanh for most tickers (HQC: one record, dated 23/06/2026).
+_FLOW_STALE_DAYS = 10
+# Insider MSPR counts executed deals inside this window (Finnhub MSPR is a 30-day
+# aggregate; the HOSE disclosure is slower, so the window is wider).
+_INSIDER_WINDOW_DAYS = 90
+
+VnSessionState = Literal["pre_session", "in_session", "post_session", "weekend"]
+
+# Order-book fields are a snapshot of RIGHT NOW: outside the session iBoard serves the
+# frozen / next pre-open book, which must never be reported as live order flow.
+_FLOW_INTRADAY_ONLY_FIELDS: tuple[str, ...] = (
+    "active_buy_vol",
+    "active_sell_vol",
+    "active_buy_ratio",
+)
+# Cumulative totals of the trading session named by ``trading_date``.
+_FLOW_SESSION_FIELDS: tuple[str, ...] = (
+    "foreign_buy_vol_session",
+    "foreign_sell_vol_session",
+    "matched_price",
+)
+_FLOW_EXPECTED_FIELDS: tuple[str, ...] = (
+    *_FLOW_INTRADAY_ONLY_FIELDS,
+    *_FLOW_SESSION_FIELDS,
+    "foreign_remaining_room_pct",
+    "foreign_net_val_5d_bil",
+    "prop_net_val_5d_bil",
+    "insider_mspr",
+)
+# Keys of ``institutional_flows`` that carry measured data (the rest is bookkeeping:
+# sources, session clock, missing reasons).
+_FLOW_DATA_KEYS: tuple[str, ...] = (
+    "foreign_net_val_5d_bil",
+    "foreign_net_val_20d_bil",
+    "foreign_net_vol_5d",
+    "foreign_net_vol_20d",
+    "prop_net_val_5d_bil",
+    "prop_net_val_20d_bil",
+    "active_buy_ratio",
+    "active_buy_vol",
+    "active_sell_vol",
+    "foreign_buy_vol_session",
+    "foreign_sell_vol_session",
+    "foreign_remaining_room_pct",
+    "matched_price",
+    "insider_mspr",
+    "insider_mspr_ratio",
+    "vnindex_benchmark",
+    "foreign_room_remaining_shares",
+)
+# Keys of the SSI iBoard stock object that this module reads (live names first, legacy
+# fallbacks after). A 200 body with none of them is reported as a parse error.
+_SSI_KNOWN_KEYS: tuple[str, ...] = (
+    "stockBUVol",
+    "buVol",
+    "stockSDVol",
+    "sdVol",
+    "buyForeignQtty",
+    "sellForeignQtty",
+    "remainForeignQtty",
+    "totalRoom",
+    "currentRoom",
+    "matchedPrice",
+    "listedShare",
+    "tradingDate",
+)
+
+
+def vn_market_session(now: datetime | None = None) -> VnSessionState:
+    """Session state of the Ho Chi Minh exchange at ``now`` (docs/37 S3).
+
+    Holidays are not modelled: on a holiday weekday the source keeps serving the previous
+    session, which the payload carries under ``trading_date``.
+    """
+    local = (now or datetime.now(UTC)).astimezone(_VN_TZ)
+    if local.weekday() >= 5:
+        return "weekend"
+    minutes = local.hour * 60 + local.minute
+    if minutes < _VN_SESSION_OPEN_MIN:
+        return "pre_session"
+    if minutes <= _VN_SESSION_CLOSE_MIN:
+        return "in_session"
+    return "post_session"
+
+
+def flows_have_data(flows: dict[str, Any] | None) -> bool:
+    """True when ``institutional_flows`` carries at least one measured value.
+
+    docs/37 S3: the flows object is always present for a Vietnamese ticker (it carries the
+    session clock and a reason for every null field), so "object exists" no longer means
+    "quant pillar available".
+    """
+    return flows is not None and any(flows.get(k) is not None for k in _FLOW_DATA_KEYS)
+
+
+def _vnd_to_bil(raw_val: float | None) -> float | None:
+    """Exact VND -> billions for the CafeF DataHistory money columns.
+
+    Probed 04/12/2026: ``GTDGRong`` is always raw VND, also below one million
+    (``GtBan: 378000`` for 147 shares) - the legacy ``_to_bil_vnd`` heuristic would read
+    that as 0.378 billion.
+    """
     if raw_val is None or not math.isfinite(raw_val):
         return None
-    # CafeF Ajax DataHistory reports monetary net value in raw VND (e.g. 2.5e10 = 25 billion).
-    if abs(raw_val) >= 1e6:
-        return round(raw_val / 1e9, 3)
-    return round(raw_val, 3)
+    return round(raw_val / 1e9, 6)
 
 
-def _extract_cafef_rows(payload: Any) -> list[dict[str, Any]]:
+def _row_num(row: dict[str, Any], *keys: str) -> float | None:
+    """First key that is PRESENT with a numeric value (0 counts - ``or`` would skip it)."""
+    for key in keys:
+        if key in row:
+            val = _cafef_num(row.get(key))
+            if val is not None:
+                return val
+    return None
+
+
+def _row_text(row: dict[str, Any], *keys: str) -> str:
+    for key in keys:
+        val = str(row.get(key) or "").strip()
+        if val:
+            return val
+    return ""
+
+
+def _sum_window(
+    rows: list[dict[str, Any]],
+    n: int,
+    value_of: Callable[[dict[str, Any]], float | None],
+) -> float | None:
+    """Sum over the NEWEST ``n`` rows; None when no row of the window carries a value.
+
+    The window is counted in rows, not in non-null values: dropping a value-less row before
+    slicing would silently widen "5 sessions" to 6 or more rows.
+    """
+    vals = [v for v in (value_of(r) for r in rows[:n]) if v is not None]
+    return round(sum(vals), 6) if vals else None
+
+
+def _cafef_date(text: Any) -> date | None:
+    """``"04/12/2026"`` or ``"/Date(1774803600000)/"`` -> calendar date in ICT."""
+    raw = str(text or "").strip()
+    if not raw:
+        return None
+    epoch_ms = re.search(r"/Date\((\d+)", raw)
+    if epoch_ms:
+        return datetime.fromtimestamp(int(epoch_ms.group(1)) / 1000.0, tz=_VN_TZ).date()
+    for fmt in ("%d/%m/%Y", "%Y-%m-%d"):
+        with contextlib.suppress(ValueError):
+            return datetime.strptime(raw, fmt).date()
+    return None
+
+
+def _newest_first(rows: list[dict[str, Any]], *date_keys: str) -> list[dict[str, Any]]:
+    """Rows newest first. When no row carries a date (legacy captures) the order is kept:
+    the "top 5" sums below must keep working for them."""
+    dated = [(d, i, r) for i, r in enumerate(rows) if (d := _cafef_date(_row_text(r, *date_keys)))]
+    if not dated:
+        return rows
+    dated.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    rest = [r for r in rows if r not in [d[2] for d in dated]]
+    return [d[2] for d in dated] + rest
+
+
+def _set_diag(diag: dict[str, str] | None, key: str, value: str) -> None:
+    if diag is not None:
+        diag[key] = value
+
+
+def _cafef_row_lists(payload: Any) -> list[list[Any]] | None:
+    """The list(s) that hold rows; None when the payload is no shape we know.
+
+    A found-but-empty list is still a found list ("no_data"), which is not the same as an
+    unreadable body ("parse_error").
+    """
     if not isinstance(payload, dict):
-        return []
+        return None
     node = payload.get("Data")
     if isinstance(node, list):
-        return [r for r in node if isinstance(r, dict)]
+        return [node]
     if isinstance(node, dict):
         inner = node.get("Data")
         if isinstance(inner, list):
-            return [r for r in inner if isinstance(r, dict)]
-        if isinstance(inner, dict) and isinstance(inner.get("ListDataTuDoanh"), list):
-            return [r for r in inner["ListDataTuDoanh"] if isinstance(r, dict)]
-        if isinstance(node.get("ListDataTuDoanh"), list):
-            return [r for r in node["ListDataTuDoanh"] if isinstance(r, dict)]
-    return []
+            return [inner]
+        # docs/37 S3: the proprietary endpoint nests its rows one level deeper than the
+        # others and spells the key "ListDataTudoanh" (lower-case d):
+        # {"Data": {"TotalCount": .., "Data": {"ListDataTudoanh": [..]}}}. Only the
+        # capital-D spelling was read before, so the list was never found.
+        for container in (inner, node):
+            if not isinstance(container, dict):
+                continue
+            for key, value in container.items():
+                if key.lower() == "listdatatudoanh" and isinstance(value, list):
+                    return [value]
+    return None
+
+
+def _extract_cafef_rows(payload: Any) -> list[dict[str, Any]]:
+    lists = _cafef_row_lists(payload)
+    if not lists:
+        return []
+    return [r for r in lists[0] if isinstance(r, dict)]
 
 
 def _cafef_num(val: Any) -> float | None:
@@ -1341,6 +1529,34 @@ def _cafef_num(val: Any) -> float | None:
             return None
         return _safe_float(cleaned)
     return None
+
+
+def _ssi_trading_date(raw: Any) -> str | None:
+    """SSI ``tradingDate`` "20261204" -> ISO "2026-12-04"."""
+    text = str(raw or "").strip()
+    with contextlib.suppress(ValueError):
+        return datetime.strptime(text, "%Y%m%d").date().isoformat()
+    return None
+
+
+def _ssi_node_state(payload: Any, node: Any) -> str:
+    """Honest reading of an HTTP 200 answer from the SSI stock-object endpoint.
+
+    Probed 04/12/2026: an unknown symbol answers ``{"code": "SUCCESS", "data": null}`` - no
+    record, not a broken body. An object without a single key this module reads, or a body
+    that is no object at all, is a shape we cannot parse.
+    """
+    if node is None:
+        if not isinstance(payload, dict):
+            return "parse_error"
+        if payload.get("code") == "SUCCESS":
+            return "no_data"
+        return "source_error" if payload.get("code") else "parse_error"
+    if not isinstance(node, dict):
+        return "parse_error"
+    if not node:
+        return "no_data"
+    return "ok" if any(key in node for key in _SSI_KNOWN_KEYS) else "parse_error"
 
 
 async def fetch_dnse_ohlcv_series(
@@ -1393,14 +1609,24 @@ async def fetch_cafef_vn_flows(
     timeout_s: float = 4.0,
     client: Any = None,
     url_template: str = _CAFEF_HISTORY_TMPL,
+    now: datetime | None = None,
+    diag: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Fetch verified CafeF Foreign/Prop flows & Insider Form-4 analog MSPR."""
+    """Fetch verified CafeF Foreign/Prop flows & Insider Form-4 analog MSPR.
+
+    docs/37 S3: the primary keys read here are the ones the live endpoint returns (probed
+    04/12/2026). The names read before (``GiaTriMuaRong`` ...) exist in no real payload,
+    so ``foreign_net_val_*``, ``prop_net_val_*`` and ``insider_*`` had never been emitted.
+    They stay as a fallback so older captures keep parsing. ``diag`` (optional) receives
+    ``ok`` / ``source_error`` / ``no_data`` / ``stale_data`` / ``parse_error`` per endpoint.
+    """
     sym = ensure_symbol(symbol)
     if sym is None:
         return {}
     http_cli = client or get_http_client("search")
+    ref_now = now or datetime.now(UTC)
 
-    async def _get(endpoint: str) -> list[dict[str, Any]]:
+    async def _get(endpoint: str, diag_key: str) -> list[dict[str, Any]]:
         try:
             resp = await http_cli.get(
                 url_template.format(endpoint=endpoint),
@@ -1414,77 +1640,123 @@ async def fetch_cafef_vn_flows(
                 headers={**BROWSER_HEADERS, "Referer": "https://cafef.vn/"},
                 timeout=timeout_s,
             )
-            if resp.status_code != 200 or len(resp.content or b"") > MAX_RESPONSE_BYTES:
-                return []
-            return _extract_cafef_rows(resp.json())
         except Exception:
+            _set_diag(diag, diag_key, "source_error")
             return []
+        if resp.status_code != 200 or len(resp.content or b"") > MAX_RESPONSE_BYTES:
+            _set_diag(diag, diag_key, "source_error")
+            return []
+        try:
+            payload = resp.json()
+        except Exception:
+            _set_diag(diag, diag_key, "parse_error")
+            return []
+        rows = _extract_cafef_rows(payload)
+        if rows:
+            _set_diag(diag, diag_key, "ok")
+        elif _cafef_row_lists(payload) is not None:
+            _set_diag(diag, diag_key, "no_data")  # upstream answered: no record
+        else:
+            _set_diag(diag, diag_key, "parse_error")  # HTTP 200, but a shape we cannot read
+        return rows
 
     fk_rows, td_rows, cd_rows = await asyncio.gather(
-        _get("GDKhoiNgoai"),
-        _get("GDTuDoanh"),
-        _get("GDCoDong"),
+        _get("GDKhoiNgoai", "cafef_foreign"),
+        _get("GDTuDoanh", "cafef_prop"),
+        _get("GDCoDong", "cafef_insider"),
     )
 
     out: dict[str, Any] = {"sources": []}
+    fk_rows = _newest_first(fk_rows, "Ngay", "Date")
     if fk_rows:
         out["sources"].append("CafeF GDKhoiNgoai")
-        vals = [
-            v
-            for v in (
-                _to_bil_vnd(_cafef_num(r.get("GiaTriMuaRong") or r.get("GiaTriRong")))
-                for r in fk_rows[:20]
-            )
-            if v is not None
-        ]
-        vols = [
-            v
-            for v in (
-                _cafef_num(r.get("KhoiLuongMuaRong") or r.get("KhoiLuongRong"))
-                for r in fk_rows[:20]
-            )
-            if v is not None
-        ]
-        if vals:
-            out["foreign_net_val_5d_bil"] = round(sum(vals[:5]), 3)
-            out["foreign_net_val_20d_bil"] = round(sum(vals[:20]), 3)
-        if vols:
-            out["foreign_net_vol_5d"] = round(sum(vols[:5]), 0)
-            out["foreign_net_vol_20d"] = round(sum(vols[:20]), 0)
-        as_of_fk = str(fk_rows[0].get("Ngay") or "").strip() or None
+
+        def foreign_net_val(row: dict[str, Any]) -> float | None:
+            return _vnd_to_bil(_row_num(row, "GTDGRong", "GiaTriMuaRong", "GiaTriRong"))
+
+        def foreign_net_vol(row: dict[str, Any]) -> float | None:
+            return _row_num(row, "KLGDRong", "KhoiLuongMuaRong", "KhoiLuongRong")
+
+        out["foreign_net_val_5d_bil"] = _sum_window(fk_rows, 5, foreign_net_val)
+        out["foreign_net_val_20d_bil"] = _sum_window(fk_rows, 20, foreign_net_val)
+        vol_5d = _sum_window(fk_rows, 5, foreign_net_vol)
+        vol_20d = _sum_window(fk_rows, 20, foreign_net_vol)
+        if vol_5d is not None:
+            out["foreign_net_vol_5d"] = round(vol_5d, 0)
+        if vol_20d is not None:
+            out["foreign_net_vol_20d"] = round(vol_20d, 0)
+        as_of_fk = _row_text(fk_rows[0], "Ngay", "Date") or None
         if as_of_fk:
             out["foreign_as_of"] = as_of_fk
+        # docs/37 S3: inputs of the remaining foreign room (see _foreign_room_pct)
+        owning = _cafef_num(fk_rows[0].get("DangSoHuu"))
+        if owning is not None:
+            out["foreign_ownership_pct"] = round(owning, 4)
+        room_left = _cafef_num(fk_rows[0].get("RoomConLai"))
+        if room_left is not None:
+            out["foreign_room_remaining_shares"] = round(room_left, 0)
+        if out["foreign_net_val_5d_bil"] is None and vol_5d is None:
+            _set_diag(diag, "cafef_foreign", "parse_error")
 
     if td_rows:
         out["sources"].append("CafeF GDTuDoanh")
-        td_vals: list[float] = []
-        for r in td_rows[:20]:
-            net_v = _cafef_num(r.get("GiaTriMuaRong") or r.get("GiaTriRong") or r.get("MuaRong"))
-            if net_v is None:
-                buy_v = _cafef_num(r.get("KLTDMua") or r.get("GiaTriMua"))
-                sell_v = _cafef_num(r.get("KLTDBan") or r.get("GiaTriBan"))
-                if buy_v is not None and sell_v is not None:
-                    net_v = buy_v - sell_v
-            conv = _to_bil_vnd(net_v)
-            if conv is not None:
-                td_vals.append(conv)
-        if td_vals:
-            out["prop_net_val_5d_bil"] = round(sum(td_vals[:5]), 3)
-            out["prop_net_val_20d_bil"] = round(sum(td_vals[:20]), 3)
+        td_rows = _newest_first(td_rows, "Date", "Ngay")
+        newest = _cafef_date(_row_text(td_rows[0], "Date", "Ngay"))
+        if newest is not None:
+            out["prop_as_of"] = newest.isoformat()
+        if newest is not None and (ref_now.date() - newest).days > _FLOW_STALE_DAYS:
+            # A disclosure older than the window says nothing about the last 5 sessions.
+            _set_diag(diag, "cafef_prop", "stale_data")
+        else:
+
+            def prop_net(row: dict[str, Any]) -> float | None:
+                # Live rows are {"Date","KLcpMua","KlcpBan","GtMua","GtBan"}: KLcp* is a
+                # volume in shares, Gt* is money in raw VND. Never subtract across the two.
+                net_v = _row_num(row, "GtMuaRong", "GiaTriMuaRong", "GiaTriRong", "MuaRong")
+                if net_v is None:
+                    buy_v = _row_num(row, "GtMua", "GiaTriMua")
+                    sell_v = _row_num(row, "GtBan", "GiaTriBan")
+                    if buy_v is not None and sell_v is not None:
+                        net_v = buy_v - sell_v
+                return _vnd_to_bil(net_v)
+
+            out["prop_net_val_5d_bil"] = _sum_window(td_rows, 5, prop_net)
+            out["prop_net_val_20d_bil"] = _sum_window(td_rows, 20, prop_net)
+            if out["prop_net_val_5d_bil"] is None:
+                _set_diag(diag, "cafef_prop", "parse_error")
 
     if cd_rows:
         out["sources"].append("CafeF GDCoDong")
+        cd_rows = _newest_first(cd_rows, "PublishedDate", "OrderDate", "Date", "Ngay")
+        newest_cd = _cafef_date(_row_text(cd_rows[0], "PublishedDate", "OrderDate", "Date"))
+        if newest_cd is not None:
+            out["insider_as_of"] = newest_cd.isoformat()
         buy_shares = 0.0
         sell_shares = 0.0
         tx_count = 0
         for r in cd_rows[:20]:
-            loai = str(
-                r.get("LoaiGiaoDich") or r.get("HanhDong") or r.get("TransactionType") or ""
-            ).lower()
-            qty = _cafef_num(
-                r.get("SoLuongCoPhieuThucHien")
-                or r.get("KhoiLuongThucHien")
-                or r.get("SoLuongCoPhieuDangKy")
+            row_date = _cafef_date(_row_text(r, "PublishedDate", "OrderDate", "Date", "Ngay"))
+            if row_date is not None and (ref_now.date() - row_date).days > _INSIDER_WINDOW_DAYS:
+                continue
+            # Live shape: executed volumes of the disclosed deal.
+            real_buy = _row_num(r, "RealBuyVolume")
+            real_sell = _row_num(r, "RealSellVolume")
+            if real_buy is not None or real_sell is not None:
+                bought = real_buy or 0.0
+                sold = real_sell or 0.0
+                if bought <= 0 and sold <= 0:
+                    continue
+                buy_shares += bought
+                sell_shares += sold
+                tx_count += 1
+                continue
+            # Legacy shape: a transaction-type word plus the executed quantity.
+            loai = _row_text(r, "LoaiGiaoDich", "HanhDong", "TransactionType").lower()
+            qty = _row_num(
+                r,
+                "SoLuongCoPhieuThucHien",
+                "KhoiLuongThucHien",
+                "SoLuongCoPhieuDangKy",
             )
             if qty is None or qty <= 0:
                 continue
@@ -1501,7 +1773,99 @@ async def fetch_cafef_vn_flows(
             out["insider_tx_count"] = tx_count
             out["insider_mspr"] = round(ratio * 100.0, 2)
             out["insider_mspr_ratio"] = round(ratio, 3)
+        elif newest_cd is not None:
+            _set_diag(diag, "cafef_insider", "stale_data")
     return out
+
+
+def _foreign_room_pct(flows: dict[str, Any]) -> float | None:
+    """Remaining foreign room as a share of the allowed room, in percent (docs/37 S3).
+
+    ``remain / (remain + foreign held)`` where the held block is
+    ``foreign_ownership_pct`` (CafeF ``DangSoHuu``) x ``listed_share`` (SSI). SSI names the
+    room ``remainForeignQtty``; the legacy pair ``totalRoom``/``currentRoom`` it was read
+    from exists in no payload, so this field had always been null. Returns None (and the
+    caller reports why) unless both sources agree and the result is physically possible.
+    """
+    remain = flows.get("foreign_remaining_room_shares")
+    listed = flows.get("listed_share")
+    owning = flows.get("foreign_ownership_pct")
+    if remain is None or not listed or listed <= 0 or owning is None or owning < 0:
+        return None
+    held = listed * owning / 100.0
+    total_room = remain + held
+    if remain < 0 or total_room <= 0 or total_room > listed * 1.001:
+        return None
+    return round(remain / total_room * 100.0, 2)
+
+
+def _annotate_vn_flows(
+    flows: dict[str, Any],
+    *,
+    diag: dict[str, str],
+    session: VnSessionState,
+    now: datetime,
+) -> None:
+    """Session clock, derived room %, and a reason for every null field (docs/37 S3).
+
+    Reasons: ``off_session`` (no live session for this field now) · ``source_error``
+    (upstream call failed) · ``parse_error`` (upstream answered, body unusable) · ``no_data``
+    (upstream answered without a record or value) · ``stale_data`` (newest record is older
+    than the window the field describes).
+    """
+    if session != "in_session":
+        for field in _FLOW_INTRADAY_ONLY_FIELDS:
+            flows[field] = None
+    if flows.get("foreign_remaining_room_pct") is None:
+        flows["foreign_remaining_room_pct"] = _foreign_room_pct(flows)
+    flows.setdefault("sources", [])
+    # CafeF lists itself in "sources"; the SSI object only carries its name.
+    ssi_name = flows.get("source_name")
+    if isinstance(ssi_name, str) and ssi_name and ssi_name not in flows["sources"]:
+        flows["sources"].append(ssi_name)
+    flows["session_state"] = session
+    flows["evaluated_at"] = now.astimezone(_VN_TZ).isoformat()
+
+    ssi = diag.get("ssi", "source_error")
+    foreign = diag.get("cafef_foreign", "source_error")
+    missing: dict[str, str] = {}
+    for field in _FLOW_EXPECTED_FIELDS:
+        if flows.get(field) is not None:
+            continue
+        if field in _FLOW_INTRADAY_ONLY_FIELDS or field in _FLOW_SESSION_FIELDS:
+            # Before the bell iBoard serves null session totals; after it the totals of the
+            # session named by trading_date are kept (and reported above).
+            reason = "off_session"
+            if session == "in_session":
+                # A null from a healthy source in session (an empty order book, no trade
+                # yet) is a missing value - never "ok".
+                reason = ssi if ssi != "ok" else "no_data"
+        elif field == "foreign_remaining_room_pct":
+            if ssi != "ok":
+                reason = ssi
+            elif foreign != "ok":
+                reason = foreign
+            elif (
+                flows.get("foreign_remaining_room_shares") is None
+                or not flows.get("listed_share")
+                or flows.get("foreign_ownership_pct") is None
+            ):
+                # Measured 04/12/2026: iBoard reports listedShare = 0 for SSI and HPG, so
+                # the held block that turns the remaining room into a percentage is unknown.
+                reason = "no_data"
+            else:
+                reason = "parse_error"
+        elif field == "foreign_net_val_5d_bil":
+            reason = foreign
+        elif field == "prop_net_val_5d_bil":
+            reason = diag.get("cafef_prop", "source_error")
+        else:  # insider_mspr
+            reason = diag.get("cafef_insider", "source_error")
+        if reason == "ok":
+            # Rows came back, but none of them carried this field.
+            reason = "no_data"
+        missing[field] = reason
+    flows["missing_reason"] = missing
 
 
 async def fetch_ssi_iboard_orderflow(
@@ -1510,6 +1874,7 @@ async def fetch_ssi_iboard_orderflow(
     timeout_s: float = 4.0,
     client: Any = None,
     url_template: str = _SSI_STOCK_TMPL,
+    diag: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Fetch active buy/sell order-flow (stockBUVol/stockSDVol) & foreign room from SSI iBoard."""
     sym = ensure_symbol(symbol)
@@ -1523,14 +1888,22 @@ async def fetch_ssi_iboard_orderflow(
             timeout=timeout_s,
         )
         if resp.status_code != 200 or len(resp.content or b"") > MAX_RESPONSE_BYTES:
+            _set_diag(diag, "ssi", "source_error")
             return {}
+    except Exception:
+        _set_diag(diag, "ssi", "source_error")
+        return {}
+    try:
         payload = resp.json()
     except Exception:
+        _set_diag(diag, "ssi", "parse_error")
         return {}
     node = payload.get("data") if isinstance(payload, dict) else None
     if isinstance(node, list) and node:
         node = node[0]
-    if not isinstance(node, dict):
+    state = _ssi_node_state(payload, node)
+    _set_diag(diag, "ssi", state)
+    if not isinstance(node, dict) or state == "parse_error":
         return {}
 
     bu = _safe_float(node.get("stockBUVol") or node.get("buVol")) or 0.0
@@ -1540,6 +1913,9 @@ async def fetch_ssi_iboard_orderflow(
 
     f_buy = _safe_float(node.get("buyForeignQtty"))
     f_sell = _safe_float(node.get("sellForeignQtty"))
+    # docs/37 S3: the live payload names the room "remainForeignQtty" (shares still open
+    # to foreign investors). "totalRoom"/"currentRoom" exist in no payload - kept only as
+    # a legacy fallback for older captures.
     total_room = _safe_float(node.get("totalRoom"))
     cur_room = _safe_float(node.get("currentRoom"))
     room_pct = (
@@ -1556,6 +1932,12 @@ async def fetch_ssi_iboard_orderflow(
         "foreign_sell_vol_session": f_sell,
         "foreign_remaining_room_pct": room_pct,
         "matched_price": matched,
+        "foreign_remaining_room_shares": _safe_float(node.get("remainForeignQtty")),
+        "listed_share": _safe_float(node.get("listedShare")),
+        # The session the cumulative numbers belong to ("2026-12-04"); outside the
+        # session it names the last one, so the values are dated instead of "live".
+        "trading_date": _ssi_trading_date(node.get("tradingDate")),
+        "exchange_session": str(node.get("session") or "") or None,
         "source_name": "SSI iBoard",
         "source_url": f"https://iboard.ssi.com.vn/chung-khoan/{quote(sym, safe='')}",
     }
@@ -1859,15 +2241,24 @@ async def fetch_institutional_sentiment_extras(
     spot_price: float | None = None,
     timeout_s: float = 4.5,
     client: Any = None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Concurrently collect verified keyless institutional flows, breadth, analyst & CNN F&G."""
+    """Concurrently collect verified keyless institutional flows, breadth, analyst & CNN F&G.
+
+    docs/37 S3: for a Vietnamese ticker ``institutional_flows`` is always a dict carrying
+    ``session_state``, ``evaluated_at`` and ``missing_reason`` for every null field (it was
+    ``None`` when nothing could be measured, which hid WHY). ``now`` is injectable so the
+    session clock is testable.
+    """
     eff_t = max(0.8, min(7.0, float(timeout_s)))
+    ref_now = now or datetime.now(UTC)
     cnn_task = fetch_cnn_fear_greed(timeout_s=eff_t, client=client)
     if is_vietnam:
+        diag: dict[str, str] = {}
         res = await asyncio.gather(
             cnn_task,
-            fetch_cafef_vn_flows(ticker, timeout_s=eff_t, client=client),
-            fetch_ssi_iboard_orderflow(ticker, timeout_s=eff_t, client=client),
+            fetch_cafef_vn_flows(ticker, timeout_s=eff_t, client=client, now=ref_now, diag=diag),
+            fetch_ssi_iboard_orderflow(ticker, timeout_s=eff_t, client=client, diag=diag),
             fetch_ssi_hose_breadth(timeout_s=eff_t, client=client),
             fetch_vn_benchmark(timeout_s=eff_t, client=client),
             fetch_simplize_extended(ticker, spot_price=spot_price, timeout_s=eff_t, client=client),
@@ -1883,19 +2274,9 @@ async def fetch_institutional_sentiment_extras(
         flows = {**cafef, **ssi_flow}
         if vn_bench:
             flows["vnindex_benchmark"] = vn_bench
-        if not any(
-            k in flows
-            for k in (
-                "foreign_net_val_5d_bil",
-                "prop_net_val_5d_bil",
-                "active_buy_ratio",
-                "insider_mspr",
-                "vnindex_benchmark",
-            )
-        ):
-            flows = {}
+        _annotate_vn_flows(flows, diag=diag, session=vn_market_session(ref_now), now=ref_now)
         return {
-            "institutional_flows": flows or None,
+            "institutional_flows": flows,
             "market_breadth": hose_breadth,
             "analyst_consensus": simp_ext.get("analyst_consensus"),
             "cnn_fear_greed": cnn,
